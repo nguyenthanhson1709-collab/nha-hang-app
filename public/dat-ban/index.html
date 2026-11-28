@@ -1733,6 +1733,8 @@ const IC_LOCK=`<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true
 function blockTimes(){const st=S.settings,out=[];for(let m=toMin(st.open);m<=toMin(st.close);m+=30)out.push(pad(m/60|0)+":"+pad(m%60));return out}
 function blockStrip(dateS){
   const bl=BLK.filter(k=>k.day===dateS).sort((p,q)=>p.start.localeCompare(q.start));
+  /* chỉ chủ được đóng / mở lại giờ online (28.11.2026); nhân viên chỉ thấy khung đang đóng */
+  if(!isOwner())return bl.length?`<div class="blk"><div class="blk-row">${bl.map(k=>`<span class="blk-chip" style="padding-right:10px">${IC_LOCK}<b>${esc(k.start)} – ${esc(k.end)}</b>${k.note?`<small>${esc(k.note)}</small>`:""}</span>`).join("")}</div></div>`:"";
   const chips=bl.map(k=>`<span class="blk-chip">${IC_LOCK}<b>${esc(k.start)} – ${esc(k.end)}</b>${k.note?`<small>${esc(k.note)}</small>`:""}<button type="button" data-act="blk-del" data-id="${k.id}" aria-label="${esc(BL({de:"Wieder öffnen",en:"Reopen",vi:"Mở lại"}))}" title="${esc(BL({de:"Wieder öffnen",en:"Reopen",vi:"Mở lại"}))}">×</button></span>`).join("");
   const tm=blockTimes(),opt=(sel)=>tm.map(x=>`<option ${x===sel?"selected":""}>${x}</option>`).join("");
   const form=ui.blkOpen?`<div class="blk-form"><label class="f">${BL({de:"Von",en:"From",vi:"Từ"})}<select id="blk-from">${opt("18:00")}</select></label>
@@ -2435,9 +2437,9 @@ document.addEventListener("click",e=>{
     case "b-st":{e.stopPropagation();const b=S.bookings.find(x=>x.id===el.dataset.id);b.status=v;b.isNew=false;if(v==="cancelled")b.tables=[];save();toast(t("st")[v]);break}
     case "b-open":openBooking(el.dataset.id);return;
     case "b-new":openBooking(null);return;
-    case "blk-open":ui.blkOpen=!ui.blkOpen;break;
-    case "blk-save":blockSave();return;
-    case "blk-del":blockDel(el.dataset.id);return;
+    case "blk-open":if(isOwner())ui.blkOpen=!ui.blkOpen;break;
+    case "blk-save":if(isOwner())blockSave();return;
+    case "blk-del":if(isOwner())blockDel(el.dataset.id);return;
     case "b-new-table":openBooking(null,{tables:[v],time:ui.floorTime||"19:00"});return;
     case "b-new-picked":{const tb=ui.picked.slice();ui.picked=[];openBooking(null,{tables:tb,time:ui.floorTime||"19:00"});return}
     case "pick-clear":ui.picked=[];break;
