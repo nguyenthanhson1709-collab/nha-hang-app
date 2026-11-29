@@ -96,7 +96,8 @@ export default function PlanNotes({ rid, ym, emps, abs, de, onChanged }: {
   const [q, setQ] = useState('')
   const [asking, setAsking] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { endRef.current?.scrollIntoView({ block: 'nearest' }) }, [chat])
+  // Chỉ cuộn bên trong khung chat (không cuộn cả trang), và chỉ khi đã có tin nhắn
+  useEffect(() => { const box = endRef.current?.parentElement; if (box && chat.length) box.scrollTop = box.scrollHeight }, [chat])
   async function ask() {
     const text = q.trim()
     if (!text || asking) return
