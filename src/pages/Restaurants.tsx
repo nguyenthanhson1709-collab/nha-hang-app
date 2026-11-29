@@ -22,6 +22,8 @@ export default function Restaurants() {
   const { lang } = useLang()
   const [title, setTitle] = useState<string | null>(null)
   const [er, setEr] = useState<Pick<Restaurant, 'id' | 'name' | 'address'> | null>(null)
+  const [del, setDel] = useState<string | null>(null)
+  const L = (vi: string, de: string) => (lang === 'de' ? de : vi)
 
   async function saveTitle() {
     const { error } = await supabase.from('nh_profiles').update({ home_title: title?.trim() || null }).eq('id', profile.id)
@@ -33,6 +35,13 @@ export default function Restaurants() {
     const { error } = await supabase.from('nh_restaurants').update({ name: er.name.trim(), address: er.address?.trim() || null }).eq('id', er.id)
     if (error) { toast(error.message); return }
     setEr(null); reload()
+  }
+  async function delRest() {
+    if (!er || del === null) return
+    const { error } = await supabase.rpc('nh_delete_restaurant', { p_rid: er.id, p_name: del })
+    if (error) { toast(error.message); return }
+    toast(L(`Đã xoá quán ${er.name}`, `${er.name} gelöscht`))
+    setEr(null); setDel(null); reload()
   }
 
   async function add() {
@@ -54,7 +63,7 @@ export default function Restaurants() {
               <RLogo r={r} />
               <span className="rname">{r.name}</span>
               {!r.active && <span className="tag warn">off</span>}
-              {profile.is_owner && <button className="ghost small redit" title={t('edit')} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setEr({ id: r.id, name: r.name, address: r.address }) }}>✎</button>}
+              {profile.is_owner && <button className="ghost small redit" title={t('edit')} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDel(null); setEr({ id: r.id, name: r.name, address: r.address }) }}>✎</button>}
             </Link>
           ))}
         </div>
@@ -78,6 +87,16 @@ export default function Restaurants() {
           <label className="f"><span>{t('name')}</span><input autoFocus value={er.name} onChange={(e) => setEr({ ...er, name: e.target.value })} /></label>
           <label className="f"><span>{t('address')}</span><input value={er.address || ''} onChange={(e) => setEr({ ...er, address: e.target.value })} /></label>
           <button className="primary block" onClick={saveRest}>{t('save')}</button>
+          {del === null
+            ? <button className="block danger" style={{ marginTop: 10 }} onClick={() => setDel('')}>🗑 {L('Xoá quán', 'Restaurant löschen')}</button>
+            : <div className="card" style={{ marginTop: 10 }}>
+                <p className="small">{L('Xoá vĩnh viễn, không lấy lại được. Chỉ xoá được quán chưa có hoá đơn, Z-Bon, Kassenbuch hay chứng từ khác. Gõ lại tên quán để xác nhận:', 'Endgültig löschen, nicht wiederherstellbar. Nur möglich, wenn keine Belege, Z-Bons oder Kassenbuch-Einträge vorhanden sind. Zur Bestätigung Namen eingeben:')} <b>{er.name}</b></p>
+                <input autoFocus value={del} placeholder={er.name} onChange={(e) => setDel(e.target.value)} />
+                <div className="row" style={{ marginTop: 8 }}>
+                  <button className="btn" onClick={() => setDel(null)}>{L('Huỷ', 'Abbrechen')}</button>
+                  <button className="danger grow" disabled={del.trim() !== er.name.trim()} onClick={delRest}>🗑 {L('Xoá vĩnh viễn', 'Endgültig löschen')}</button>
+                </div>
+              </div>}
         </>}
       </Sheet>
     </>
