@@ -5,7 +5,7 @@ import { supabase, errMsg, type Doc, type ZBon } from '../lib/supabase'
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
-import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods } from '../lib/data'
+import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
 import { download, folderFiles, folderPdf, scansPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
 import { PayTag, Top, toast, useRestaurant } from '../components/ui'
 import { MonthBar } from '../components/MonthBar'
@@ -53,6 +53,22 @@ export default function Archive() {
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [delBusy, setDelBusy] = useState('')
   const [ups, setUps] = useState<Doc[] | null>(null)
+  // Sắp xếp "Đã tải lên": theo nhà cung cấp (hoá đơn cùng nơi đứng cạnh nhau) hoặc theo giờ tải lên; nhớ lựa chọn
+  const [upSort, setUpSort0] = useState<'sup' | 'time'>(() => { try { return localStorage.getItem('upSort') === 'time' ? 'time' : 'sup' } catch { return 'sup' } })
+  const setUpSort = (v: 'sup' | 'time') => { setUpSort0(v); try { localStorage.setItem('upSort', v) } catch { /* bỏ qua */ } }
+  const upGroups = useMemo(() => {
+    if (!ups) return null
+    if (upSort === 'time') return [{ key: '', name: '', list: ups }]
+    const g = new Map<string, { key: string; name: string; list: Doc[] }>()
+    for (const d of ups) {
+      const k = supplierKey(d.supplier) || '—'
+      const x = g.get(k) || { key: k, name: d.supplier || '—', list: [] }
+      x.list.push(d); g.set(k, x)
+    }
+    const out = [...g.values()].sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }))
+    out.forEach((x) => x.list.sort((a, b) => a.doc_date.localeCompare(b.doc_date)))
+    return out
+  }, [ups, upSort])
   useEffect(() => {
     if (!rid) return
     setUps(null)
@@ -202,8 +218,18 @@ export default function Archive() {
             {up && (
               <>
                 <div className="small muted" style={{ marginBottom: 8 }}>{t('uploadedHint')}</div>
+                <div className="row" style={{ gap: 6, marginBottom: 8, alignItems: 'center' }}>
+                  <span className="small muted">{lang === 'de' ? 'Sortieren:' : 'Sắp xếp:'}</span>
+                  <div className="seg" style={{ flex: 'none' }}>
+                    <button className={upSort === 'sup' ? 'sel' : ''} onClick={() => setUpSort('sup')}>{lang === 'de' ? 'Lieferant' : 'Nhà cung cấp'}</button>
+                    <button className={upSort === 'time' ? 'sel' : ''} onClick={() => setUpSort('time')}>{lang === 'de' ? 'Hochgeladen' : 'Giờ tải lên'}</button>
+                  </div>
+                </div>
+                {ups === null ? <div className="list"><div className="it muted">…</div></div> : !ups.length ? <div className="list"><div className="it muted">{t('noData')}</div></div> : upGroups!.map((grp) => (
+                <div key={grp.key} style={{ marginBottom: grp.name ? 12 : 0 }}>
+                  {grp.name && <div className="row between small" style={{ padding: '2px 4px 4px' }}><b>{grp.name}{grp.list.length > 1 && <span className="muted"> · {grp.list.length}</span>}</b><b>{eur(grp.list.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
                 <div className="list">
-                  {ups === null ? <div className="it muted">…</div> : !ups.length ? <div className="it muted">{t('noData')}</div> : ups.map((d) => {
+                  {grp.list.map((d) => {
                     const other = d.period !== period
                     const parts = folderParts(d)
                     return (
@@ -218,6 +244,8 @@ export default function Archive() {
                     )
                   })}
                 </div>
+                </div>
+                ))}
                 {ups && ups.length > 0 && <div className="row between small muted" style={{ marginTop: 8 }}><span>{ups.length} Belege</span><b>{eur(ups.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
               </>
             )}
