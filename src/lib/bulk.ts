@@ -4,7 +4,7 @@ import { PDFDocument } from 'pdf-lib'
 import { supabase, type Category, type PayMethod } from './supabase'
 import { r2 } from './format'
 import { aiReadInvoice, aiSegment, type Segment } from './ai'
-import { shrinkImage } from './ocr'
+import { shrinkImage, unlockPdf } from './ocr'
 import { dupKey, findDuplicate, saveChildren, uploadFiles } from './data'
 import { categorizeLines } from './categorize'
 import { autoProblems } from './autocheck'
@@ -63,7 +63,7 @@ export async function bulkUpload(opts: {
 }): Promise<BulkResult> {
   const { rid, file, folder, period, categories, onProgress } = opts
   if (file.size > MAX_MB * 1024 * 1024) throw new Error(`> ${MAX_MB} MB`)
-  const src = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })
+  const src = await PDFDocument.load(await (await unlockPdf(file)).arrayBuffer(), { ignoreEncryption: true })
   const n = src.getPageCount()
   if (n > MAX_PAGES) throw new Error(`> ${MAX_PAGES} Seiten`)
   const segs = n === 1 ? [{ start_page: 1, end_page: 1, supplier: null, invoice_no: null }] : await segmentAll(rid, src, n, onProgress)
@@ -129,10 +129,11 @@ export async function bulkZbon(opts: { rid: string; files: File[]; onProgress: (
     if (f.size > MAX_MB * 1024 * 1024) throw new Error(`${f.name} > ${MAX_MB} MB`)
     const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
     if (!isPdf) { parts.push({ blob: f, type: f.type || 'image/jpeg', name: f.name, src: f.name }); continue }
-    const src = await PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true })
+    const fu = await unlockPdf(f)
+    const src = await PDFDocument.load(await fu.arrayBuffer(), { ignoreEncryption: true })
     const n = src.getPageCount()
     if (n > MAX_PAGES) throw new Error(`${f.name} > ${MAX_PAGES} Seiten`)
-    if (n === 1) { parts.push({ blob: f, type: 'application/pdf', name: 'zbon.pdf', src: f.name }); continue }
+    if (n === 1) { parts.push({ blob: fu, type: 'application/pdf', name: 'zbon.pdf', src: f.name }); continue }
     for (const sg of await segmentAll(rid, src, n, onProgress))
       parts.push({ blob: await subPdf(src, sg.start_page, sg.end_page), type: 'application/pdf', name: 'zbon.pdf', src: `${f.name} S. ${sg.start_page}${sg.end_page > sg.start_page ? '–' + sg.end_page : ''}` })
   }

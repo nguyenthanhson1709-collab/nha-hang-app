@@ -120,6 +120,33 @@ export async function pdfText(file: Blob): Promise<string> {
   return out.join('\n')
 }
 
+/** PDF có mã hoá (khoá chủ sở hữu, mở không cần mật khẩu, vd. Seafood Transfer / wPDF): pdf-lib chép trang ra thành trang trắng
+ *  và AI không đọc được. Vẽ lại từng trang bằng pdf.js (giải mã được) thành ảnh, ghép thành PDF mới không mã hoá. */
+export async function unlockPdf<B extends Blob>(file: B): Promise<B | Blob> {
+  const buf = new Uint8Array(await file.arrayBuffer())
+  // tìm "/Encrypt" trong trailer (cuối file) hoặc đầu file
+  const dec = new TextDecoder('latin1')
+  const tail = dec.decode(buf.subarray(Math.max(0, buf.length - 4096))), head = dec.decode(buf.subarray(0, 4096))
+  if (!/\/Encrypt\b/.test(tail) && !/\/Encrypt\b/.test(head) && !/\/Filter\s*\/Standard/.test(head)) return file
+  const lib = await pdfjs()
+  const doc = await lib.getDocument({ data: buf.slice() }).promise
+  const { PDFDocument } = await import('pdf-lib')
+  const out = await PDFDocument.create()
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p)
+    const base = page.getViewport({ scale: 1 })
+    const vp = page.getViewport({ scale: Math.min(2.5, 1700 / base.width) })
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height)
+    await page.render({ canvasContext: ctx, viewport: vp, canvas: c } as never).promise
+    const jpg = await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('canvas'))), 'image/jpeg', 0.85))
+    const img = await out.embedJpg(new Uint8Array(await jpg.arrayBuffer()))
+    out.addPage([base.width, base.height]).drawImage(img, { x: 0, y: 0, width: base.width, height: base.height })
+  }
+  return new Blob([await out.save() as BlobPart], { type: 'application/pdf' })
+}
+
 /** Vẽ các trang PDF thành canvas với chiều rộng cho trước (px) */
 export async function pdfToCanvases(file: Blob, width: number): Promise<HTMLCanvasElement[]> {
   const lib = await pdfjs()
