@@ -79,12 +79,19 @@ export default function Archive() {
   const subs = categories.filter((c) => c.parent_id)
   const suppliers = useMemo(() => [...new Set(docs.map((d) => d.supplier).filter(Boolean))].sort() as string[], [docs])
 
-  // Chứng từ trùng trong tháng: cùng số HĐ + ngày + số tiền (xem dupKey)
+  // Chứng từ trùng trong tháng: cùng số HĐ + ngày + số tiền (xem dupKey).
+  // Mỗi nhóm giữ 1 bản gốc (ưu tiên bản đã duyệt, rồi bản tải lên sớm nhất), chỉ các bản còn lại mang dấu "trùng".
   const dupIds = useMemo(() => {
-    const seen = new Map<string, string>(), out = new Set<string>()
+    const groups = new Map<string, Doc[]>(), out = new Set<string>()
     for (const d of docs) {
       const k = dupKey(d); if (!k) continue
-      const o = seen.get(k); if (o && o !== d.id) { out.add(o); out.add(d.id) } else seen.set(k, d.id)
+      const g = groups.get(k); if (g) { if (!g.some((x) => x.id === d.id)) g.push(d) } else groups.set(k, [d])
+    }
+    const rank = (d: Doc) => (d.status === 'uploaded' ? 1 : 0)
+    for (const g of groups.values()) {
+      if (g.length < 2) continue
+      g.sort((a, b) => rank(a) - rank(b) || String(a.created_at || '').localeCompare(String(b.created_at || '')) || a.id.localeCompare(b.id))
+      for (const d of g.slice(1)) out.add(d.id)
     }
     return out
   }, [docs])
@@ -105,6 +112,8 @@ export default function Archive() {
   const canDel = !!m && !locked
   const ids = [...new Set(items.map((x) => x.d.id))]
   const picked = ids.filter((id) => sel.has(id))
+  const dupVisible = ids.filter((id) => dupIds.has(id))
+  const pickDups = () => { setPick(true); setSel(new Set(dupVisible)) }
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const delPicked = async () => {
     const list = docs.concat(found || []).filter((d, i, a) => sel.has(d.id) && a.findIndex((x) => x.id === d.id) === i)
@@ -228,14 +237,16 @@ export default function Archive() {
                   onChange={() => setSel(picked.length === ids.length ? new Set() : new Set(ids))} />
                 <span>{t('selectAll')}{picked.length > 0 && ` (${picked.length})`}</span>
               </label>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {dupVisible.length > 0 && <button className="ghost small" disabled={!!delBusy} onClick={pickDups}>⧉ {t('pickDups', { n: String(dupVisible.length) })}</button>}
                 <button className="danger small" disabled={!picked.length || !!delBusy} onClick={delPicked}>🗑 {delBusy ? `… ${delBusy}` : t('delN', { n: String(picked.length) })}</button>
                 <button className="ghost small" disabled={!!delBusy} onClick={() => { setPick(false); setSel(new Set()) }}>{t('cancel')}</button>
               </div>
             </div>
           </div>
         ) : (
-          <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 6 }}>
+          <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 6, gap: 6 }}>
+            {dupVisible.length > 0 && <button className="ghost small" onClick={pickDups}>⧉ {t('pickDups', { n: String(dupVisible.length) })}</button>}
             <button className="ghost small" onClick={() => setPick(true)}>☑ {t('pickMany')}</button>
           </div>
         ))}
