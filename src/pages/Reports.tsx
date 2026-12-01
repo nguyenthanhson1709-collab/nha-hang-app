@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import * as XLSX from 'xlsx'
 import { supabase, errMsg, type Category, type Doc, type ZBon } from '../lib/supabase'
-import { remember } from '../lib/categorize'
+import { aiCategorize, remember } from '../lib/categorize'
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { DayBar, QuarterBar, YearBar } from '../components/PeriodBar'
 import { MonthBar } from '../components/MonthBar'
@@ -218,6 +218,40 @@ export default function Reports() {
   }
   const catSel = { categories, lang, onChange: setCat }
 
+  // AI xếp lại nhóm cho mọi mặt hàng đang xem (sửa cả nhóm gán nhầm trước đây), lưu và nhớ cho lần sau
+  const [aiBusy, setAiBusy] = useState('')
+  async function aiFix(list: Item[]) {
+    if (!rid || !list.length) return
+    if (!confirm(lang === 'de' ? `KI prüft die Warengruppen von ${list.length} Artikeln und korrigiert falsche Zuordnungen. Fortfahren?` : `AI sẽ kiểm tra nhóm của ${list.length} mặt hàng và sửa những chỗ xếp nhầm. Tiếp tục?`)) return
+    let changed = 0
+    try {
+      for (let i = 0; i < list.length; i += 150) {
+        const part = list.slice(i, i + 150)
+        setAiBusy(`${i}/${list.length}`)
+        const res = await aiCategorize(rid, part.map((it) => ({ name: it.name, supplier: [...it.suppliers][0] || null })))
+        if (!res) throw new Error('AI: ' + (lang === 'de' ? 'keine Antwort' : 'không trả lời được'))
+        const upd = new Map<string, string>()
+        for (let k = 0; k < part.length; k++) {
+          const cid = res[k], it = part[k]
+          if (!cid || cid === it.cid) continue
+          for (let j = 0; j < it.ids.length; j += 100) {
+            const { error } = await supabase.from('nh_document_lines').update({ category_id: cid }).in('id', it.ids.slice(j, j + 100))
+            if (error) throw error
+          }
+          await remember(it.name, cid)
+          it.ids.forEach((id) => upd.set(id, cid)); changed++
+        }
+        if (upd.size) setDocs((ds) => ds && ds.map((d) => ({ ...d, nh_document_lines: (d.nh_document_lines || []).map((l) => (l.id && upd.has(l.id) ? { ...l, category_id: upd.get(l.id)! } : l)) })))
+      }
+      toast(lang === 'de' ? `✓ ${changed} Artikel neu zugeordnet` : `✓ Đã sửa nhóm cho ${changed} mặt hàng`)
+    } catch (e) { toast(errMsg(e)) } finally { setAiBusy('') }
+  }
+  const aiBtn = (list: Item[]) => list.length > 0 && (
+    <button className="small" disabled={!!aiBusy} onClick={() => aiFix(list)} style={{ marginBottom: 8 }}>
+      🤖 {aiBusy ? `… ${aiBusy}` : lang === 'de' ? `KI: Warengruppen prüfen (${list.length})` : `AI kiểm tra lại nhóm (${list.length})`}
+    </button>
+  )
+
   if (rid && !canManage(role)) return null
   if (!rid && !profile.is_owner) return null
 
@@ -329,6 +363,7 @@ export default function Reports() {
             </div>
           )}
 
+          {tab === 'supplier' && !sup && aiBtn(suppliers.flatMap(([, v]) => [...v.items.values()]))}
           {tab === 'supplier' && !sup && (
             <div className="list">
               {suppliers.map(([k, v]) => (
@@ -343,6 +378,7 @@ export default function Reports() {
           {tab === 'supplier' && sup && supData && (
             <div className="card">
               <div className="row between" style={{ marginBottom: 8 }}><b>{sup}</b><b>{eur(supData.sum)}</b></div>
+              {aiBtn([...supData.items.values()])}
               <ItemTable items={itemRows(supData.items)} t={t} cat={catSel} />
             </div>
           )}
@@ -369,7 +405,7 @@ export default function Reports() {
                 {group.none > 0 && <div className="small muted">{t('uncategorized')}: {eur(group.none)}</div>}
               </div>
               <div className="card"><ItemTable items={itemRows(groupTab.items)} t={t} showSupplier cat={catSel} /></div>
-              {group.noneItems.size > 0 && <div className="card"><b>{t('uncategorized')}</b><div style={{ marginTop: 8 }}><ItemTable items={itemRows(group.noneItems)} t={t} showSupplier cat={catSel} /></div></div>}
+              {group.noneItems.size > 0 && <div className="card"><b>{t('uncategorized')}</b><div style={{ marginTop: 8 }}>{aiBtn([...group.noneItems.values()])}<ItemTable items={itemRows(group.noneItems)} t={t} showSupplier cat={catSel} /></div></div>}
             </>
           )}
         </>}

@@ -4,18 +4,18 @@ import { normName } from './format'
 
 // Từ khoá -> nhóm con (theo name_de của danh mục mặc định)
 const RULES: [RegExp, string][] = [
-  [/(pfand|leergut|mehrweg|vỏ chai)/i, 'Pfand / Leergut / Mehrweg'], // trước Bier/Wasser: "Pfand Bier" là vỏ chai
+  [/(pfand|leergut|mehrweg|(?<!\p{L})vỏ chai(?!\p{L}))/iu, 'Pfand / Leergut / Mehrweg'], // trước Bier/Wasser: "Pfand Bier" là vỏ chai
   [/(bier|pils|weizen|radler|heineken|\bbeck'?s?\b|krombacher|warsteiner|saigon|tiger|333|hanoi)/i, 'Bier'],
-  [/(wein|sekt|prosecco|vodka|whisky|\brum\b|\bgin\b|likör|likor|schnaps|sake|soju|spirit)/i, 'Wein und Spirituosen'],
+  [/((?<!schw)wein|sekt|prosecco|vodka|whisky|\brum\b|\bgin\b|likör|likor|schnaps|sake|soju|spirit)/i, 'Wein und Spirituosen'],
   [/(wasser|mineral|vittel|gerolsteiner|evian|volvic|selters|sprudel|still)/i, 'Wasser'],
   [/(\bcola\b|coca|fanta|sprite|\blimo|saft|juice|eistee|ice tea|schorle|red bull|energy|\bmate\b|nektar)/i, 'Softdrinks und Säfte'],
   [/(kaffee|coffee|tee\b|tea\b|eis\s?würfel|eiswürfel)/i, 'Sonstige Getränke'],
-  [/(rind|schwein|hähnchen|hahnchen|huhn|geflügel|\bente\b|lamm|hack|steak|filet|brust|keule|wurst|speck|thịt|bò|gà|heo|vịt)/i, 'Fleisch und Meeresfrüchte|Fleisch|Fisch und Meeresfrüchte'],
-  [/(garnele|shrimp|lachs|fisch|tintenfisch|calamar|muschel|thunfisch|pangasius|tôm|cá|mực)/i, 'Fleisch und Meeresfrüchte|Fisch und Meeresfrüchte|Fleisch'],
-  [/(ei\b|eier|milch|sahne|butter|käse|kase|joghurt|quark|trứng|sữa)/i, 'Eier und Milchprodukte'],
-  [/(salat|zwiebel|knoblauch|tomate|rucola|rukola|gurke|paprika|kohl|möhre|mohre|karotte|kartoffel|zitrone|limette|ingwer|chili|koriander|minze|basilikum|lauch|pilz|champignon|banane|apfel|mango|ananas|sprossen|rau|hành|tỏi|chanh|ớt)/i, 'Obst und Gemüse'],
-  [/(reis|nudel|mehl|bohne|linse|glasnudel|reisnudel|reispapier|\bmie\b|udon|ramen|stärke|starke|gạo|bún|mì|phở)/i, 'Trockenware'],
-  [/(salz|zucker|pfeffer|sojasauce|soja|fischsauce|sauce|soße|essig|öl\b|ol\b|oil|brühe|bruhe|gewürz|gewurz|curry|sesam|mắm|dầu|đường|muối)/i, 'Gewürze und Saucen'],
+  [/(rind|schwein|hähnchen|hahnchen|huhn|geflügel|\bente\b|lamm|hack|steak|filet|brust|keule|wurst|speck|(?<!\p{L})(?:thịt|bò|gà|heo|vịt)(?!\p{L}))/iu, 'Fleisch und Meeresfrüchte|Fleisch|Fisch und Meeresfrüchte'],
+  [/(garnele|shrimp|lachs|fisch|tintenfisch|calamar|muschel|thunfisch|pangasius|(?<!\p{L})(?:tôm|cá|mực)(?!\p{L}))/iu, 'Fleisch und Meeresfrüchte|Fisch und Meeresfrüchte|Fleisch'],
+  [/(ei\b|eier|milch|sahne|butter|käse|kase|joghurt|quark|(?<!\p{L})(?:trứng|sữa)(?!\p{L}))/iu, 'Eier und Milchprodukte'],
+  [/(salat|zwiebel|knoblauch|tomate|rucola|rukola|gurke|paprika|kohl|möhre|mohre|karotte|kartoffel|zitrone|limette|ingwer|chili|koriander|minze|basilikum|lauch|pilz|champignon|banane|apfel|mango|ananas|sprossen|(?<!\p{L})(?:rau|hành|tỏi|chanh|ớt)(?!\p{L}))/iu, 'Obst und Gemüse'],
+  [/(reis|nudel|mehl|bohne|linse|glasnudel|reisnudel|reispapier|\bmie\b|udon|ramen|stärke|starke|(?<!\p{L})(?:gạo|bún|mì|phở)(?!\p{L}))/iu, 'Trockenware'],
+  [/(salz|zucker|pfeffer|sojasauce|soja|fischsauce|sauce|soße|essig|öl\b|ol\b|oil|brühe|bruhe|gewürz|gewurz|curry|sesam|(?<!\p{L})(?:mắm|dầu|đường|muối)(?!\p{L}))/iu, 'Gewürze und Saucen'],
   [/(tk |tiefkühl|tiefkuhl|frozen|pommes|gefroren)/i, 'Tiefkühlware'],
   [/(box|becher|deckel|tüte|tute|beutel|serviette|stäbchen|stabchen|alufolie|folie|einweg|strohhalm|karton|verpackung|to go)/i, 'Verpackung und Einwegartikel'],
   [/(spül|spul|reiniger|putz|desinfekt|seife|müllbeutel|mullbeutel|handschuh|schwamm|wc|chlor|klarspüler)/i, 'Reinigung'],
@@ -30,6 +30,27 @@ export async function loadMemory() {
   memory = new Map((data || []).map((x) => [x.name_norm, x.category_id]))
   return memory
 }
+/** AI gán nhóm cho các tên hàng (null = không chắc / AI lỗi). Trả null khi không gọi được AI. */
+export async function aiCategorize(rid: string, items: { name: string; supplier?: string | null; rate?: number | null }[]): Promise<(string | null)[] | null> {
+  if (!items.length) return []
+  try {
+    const { data, error } = await supabase.functions.invoke('nh-categorize', { body: { restaurant_id: rid, items: items.slice(0, 300) } })
+    if (error || !Array.isArray(data?.result)) return null
+    return data.result as (string | null)[]
+  } catch { return null }
+}
+
+/** Nhóm cho các dòng của một hoá đơn: nhớ của người dùng trước, rồi AI, AI lỗi thì theo từ khoá */
+export async function categorizeLines(rid: string, lines: { name: string; rate?: number | null }[], supplier: string | null, cats: Category[]): Promise<(string | null)[]> {
+  const mem = await loadMemory()
+  const out = lines.map((l) => (mem.get(normName(l.name)) ?? null) as string | null)
+  const ask = lines.map((l, i) => ({ l, i })).filter((x) => !out[x.i] && x.l.name?.trim())
+  const ai = ask.length ? await aiCategorize(rid, ask.map((x) => ({ name: x.l.name, supplier, rate: x.l.rate }))) : []
+  const valid = new Set(cats.map((c) => c.id))
+  ask.forEach((x, k) => { const id = ai?.[k]; out[x.i] = id && (valid.size === 0 || valid.has(id)) ? id : guessCategory(x.l.name, cats, mem).id })
+  return out
+}
+
 export async function remember(name: string, categoryId: string) {
   const k = normName(name)
   if (!k) return
