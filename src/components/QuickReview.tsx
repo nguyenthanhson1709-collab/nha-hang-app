@@ -57,6 +57,18 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
     setBusy(null); onDone()
   }
 
+  async function delPicked() {
+    const list = picked.map((x) => x.d)
+    const total = list.reduce((s0, d) => s0 + Number(d.gross || 0), 0)
+    if (!list.length || !confirm(`${t('confirmDelete')}\n${t('delN', { n: String(list.length) })} · ${eur(total)}`)) return
+    setBusy('del')
+    const done = new Set<string>(); let err: unknown = null
+    for (const d of list) { try { await deleteDoc(d); done.add(d.id) } catch (e) { err = e } }
+    setGone((s0) => new Set([...s0, ...done])); setSel(new Set())
+    toast(err ? `${t('deleted')}: ${done.size}/${list.length} · ${errMsg(err)}` : `${t('deleted')}: ${done.size}`)
+    setBusy(null); onDone()
+  }
+
   async function approve(x: (typeof rows)[number]) {
     const flags = [...new Set(x.problems.map((p) => FLAG[p]).filter(Boolean))]
     const { error } = await supabase.from('nh_documents').update({ status: 'reviewed', flags }).eq('id', x.d.id)
@@ -96,6 +108,7 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
                   </button>
                 ))}
               </div>
+              <button className="danger small" disabled={!!busy} style={{ marginTop: 8 }} onClick={delPicked}>🗑 {busy === 'del' ? '…' : t('delN', { n: String(picked.length) })}</button>
             </>
           )}
         </div>
