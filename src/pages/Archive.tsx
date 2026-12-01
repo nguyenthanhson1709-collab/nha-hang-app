@@ -214,6 +214,54 @@ export default function Archive() {
     if (error) toast(errMsg(error)); else { setLocked(true); reload() }
   }
 
+  // Lưu PDF / tải dữ liệu lên: trong thư mục thì nằm đầu trang (người dùng yêu cầu 01.12.2026)
+  const actions = (
+          <div className="card">
+            {folder && <div className="grid2">
+              {folder ? <>
+                <button disabled={!!busy} onClick={() => pdfFolder(folder)}>📄 {t('exportPdf')}</button>
+                <button disabled={!!busy} onClick={() => scans(folder)}>🗂 {t('originals')}</button>
+              </> : null}
+            </div>}
+            {folder && folder !== 'Rechnungsausgang' && !locked && (
+              <label className={`btn primary block drop${busy ? ' disabled' : ''}`} style={{ marginTop: 8, textAlign: 'center' }} {...dropProps(async (fl) => { for (const f of Array.from(fl)) await upload(folder, f) }, !!busy)}>
+                ⬆ {t('uploadData')}<span className="drop-hint">{t('dropHint')}</span>
+                <input type="file" accept="application/pdf,.pdf" hidden disabled={!!busy} onChange={(e) => { upload(folder, e.target.files?.[0]); e.target.value = '' }} />
+              </label>
+            )}
+            {folder === 'Rechnungsausgang' && !locked && (
+              <label className={`btn primary block drop${busy ? ' disabled' : ''}`} style={{ marginTop: 8, textAlign: 'center' }} {...dropProps((fl) => uploadZ(fl), !!busy)}>
+                ⬆ {t('uploadZ')}<span className="drop-hint">{t('dropHint')}</span>
+                <input type="file" accept="application/pdf,.pdf,image/*" multiple hidden disabled={!!busy} onChange={(e) => { uploadZ(e.target.files); e.target.value = '' }} />
+              </label>
+            )}
+            {folder === 'Rechnungsausgang' && !locked && !busy && !zb && <div className="small muted" style={{ marginTop: 6 }}>{t('uploadZHint')}</div>}
+            {folder === 'Rechnungsausgang' && zb && (
+              <div style={{ marginTop: 10 }}>
+                <div className="alert ok">✓ {t('zAdded', { n: String(zb.added.length) })}{zb.skipped.length > 0 && ` · ${t('bulkSkipped', { n: String(zb.skipped.length) })}`}</div>
+                <div className="small">
+                  {zb.added.map((x, i) => <div key={'a' + i}>{x.warn ? '⚠️' : '✓'} {dmy(x.date)} · {eur(x.total)} <span className="muted">({x.src})</span>{x.warn && <> · <span className="tag warn">{t('zCheck')}</span></>}</div>)}
+                  {zb.skipped.map((x, i) => <div key={'s' + i} className="muted">✕ {x.src}{x.date && ` · ${dmy(x.date)}`} ({x.why === 'dup' ? t('zDup') : x.why === 'AI' ? t('bulkUnread') : x.why})</div>)}
+                </div>
+                {zb.added.length > 0 && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}/kb`}>Kassenbuch →</Link>}
+              </div>
+            )}
+            {folder && folder !== 'Rechnungsausgang' && !locked && !busy && !bulk && <div className="small muted" style={{ marginTop: 6 }}>{t('uploadHint', { p: String(MAX_PAGES), mb: String(MAX_MB) })}</div>}
+            {bulk && (
+              <div style={{ marginTop: 10 }}>
+                <div className="alert ok">✓ {t('bulkAdded', { n: String(bulk.added.length) })} ({t('autoOk')}: {bulk.added.filter((x) => x.ok).length}){bulk.skipped.length > 0 && ` · ${t('bulkSkipped', { n: String(bulk.skipped.length) })}`}</div>
+                <div className="small">
+                  {bulk.added.map((x, i) => <div key={'a' + i}>{x.ok ? '✓' : '🔎'} {x.pages}: {x.supplier || '—'} · {dmy(x.date)} · {eur(x.gross)}{!x.ok && <> · <span className="tag warn">{t('toReview')}</span></>}</div>)}
+                  {bulk.skipped.map((x, i) => <div key={'s' + i} className="muted">✕ {x.pages}: {x.supplier || '—'}{x.gross ? ` · ${eur(x.gross)}` : ''} ({x.why === 'dup' ? t('dupShort') : x.why === 'AI' ? t('bulkUnread') : x.why})</div>)}
+                </div>
+                {bulk.added.some((x) => !x.ok) && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}?v=review`}>{t('toReview')} →</Link>}
+              </div>
+            )}
+            {!folder && profile.is_owner && !locked && <button className="danger block" onClick={lock}>🔒 {t('lockMonth')} {monthLabel(period)}</button>}
+            {busy && <div className="small muted" style={{ marginTop: 8 }}>{busy}</div>}
+          </div>
+  )
+
   return (
     <>
       <Top title={up ? t('uploadedIn') : folder ? LABEL[folder] : t('archive')} sub={r.name} back={folder || up ? `/r/${rid}/archive?m=${period}` : `/r/${rid}`} />
@@ -284,6 +332,7 @@ export default function Archive() {
             )}
           </>
         )}
+        {m && !found && folder && <div style={{ marginBottom: 12 }}>{actions}</div>}
         {(folder || found) && <>
         <details style={{ marginBottom: 10 }}>
           <summary className="small muted">Filter</summary>
@@ -356,52 +405,7 @@ export default function Archive() {
 
         </>}
 
-        {m && !found && (
-          <div className="card">
-            {folder && <div className="grid2">
-              {folder ? <>
-                <button disabled={!!busy} onClick={() => pdfFolder(folder)}>📄 {t('exportPdf')}</button>
-                <button disabled={!!busy} onClick={() => scans(folder)}>🗂 {t('originals')}</button>
-              </> : null}
-            </div>}
-            {folder && folder !== 'Rechnungsausgang' && !locked && (
-              <label className={`btn primary block drop${busy ? ' disabled' : ''}`} style={{ marginTop: 8, textAlign: 'center' }} {...dropProps(async (fl) => { for (const f of Array.from(fl)) await upload(folder, f) }, !!busy)}>
-                ⬆ {t('uploadData')}<span className="drop-hint">{t('dropHint')}</span>
-                <input type="file" accept="application/pdf,.pdf" hidden disabled={!!busy} onChange={(e) => { upload(folder, e.target.files?.[0]); e.target.value = '' }} />
-              </label>
-            )}
-            {folder === 'Rechnungsausgang' && !locked && (
-              <label className={`btn primary block drop${busy ? ' disabled' : ''}`} style={{ marginTop: 8, textAlign: 'center' }} {...dropProps((fl) => uploadZ(fl), !!busy)}>
-                ⬆ {t('uploadZ')}<span className="drop-hint">{t('dropHint')}</span>
-                <input type="file" accept="application/pdf,.pdf,image/*" multiple hidden disabled={!!busy} onChange={(e) => { uploadZ(e.target.files); e.target.value = '' }} />
-              </label>
-            )}
-            {folder === 'Rechnungsausgang' && !locked && !busy && !zb && <div className="small muted" style={{ marginTop: 6 }}>{t('uploadZHint')}</div>}
-            {folder === 'Rechnungsausgang' && zb && (
-              <div style={{ marginTop: 10 }}>
-                <div className="alert ok">✓ {t('zAdded', { n: String(zb.added.length) })}{zb.skipped.length > 0 && ` · ${t('bulkSkipped', { n: String(zb.skipped.length) })}`}</div>
-                <div className="small">
-                  {zb.added.map((x, i) => <div key={'a' + i}>{x.warn ? '⚠️' : '✓'} {dmy(x.date)} · {eur(x.total)} <span className="muted">({x.src})</span>{x.warn && <> · <span className="tag warn">{t('zCheck')}</span></>}</div>)}
-                  {zb.skipped.map((x, i) => <div key={'s' + i} className="muted">✕ {x.src}{x.date && ` · ${dmy(x.date)}`} ({x.why === 'dup' ? t('zDup') : x.why === 'AI' ? t('bulkUnread') : x.why})</div>)}
-                </div>
-                {zb.added.length > 0 && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}/kb`}>Kassenbuch →</Link>}
-              </div>
-            )}
-            {folder && folder !== 'Rechnungsausgang' && !locked && !busy && !bulk && <div className="small muted" style={{ marginTop: 6 }}>{t('uploadHint', { p: String(MAX_PAGES), mb: String(MAX_MB) })}</div>}
-            {bulk && (
-              <div style={{ marginTop: 10 }}>
-                <div className="alert ok">✓ {t('bulkAdded', { n: String(bulk.added.length) })} ({t('autoOk')}: {bulk.added.filter((x) => x.ok).length}){bulk.skipped.length > 0 && ` · ${t('bulkSkipped', { n: String(bulk.skipped.length) })}`}</div>
-                <div className="small">
-                  {bulk.added.map((x, i) => <div key={'a' + i}>{x.ok ? '✓' : '🔎'} {x.pages}: {x.supplier || '—'} · {dmy(x.date)} · {eur(x.gross)}{!x.ok && <> · <span className="tag warn">{t('toReview')}</span></>}</div>)}
-                  {bulk.skipped.map((x, i) => <div key={'s' + i} className="muted">✕ {x.pages}: {x.supplier || '—'}{x.gross ? ` · ${eur(x.gross)}` : ''} ({x.why === 'dup' ? t('dupShort') : x.why === 'AI' ? t('bulkUnread') : x.why})</div>)}
-                </div>
-                {bulk.added.some((x) => !x.ok) && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}?v=review`}>{t('toReview')} →</Link>}
-              </div>
-            )}
-            {!folder && profile.is_owner && !locked && <button className="danger block" onClick={lock}>🔒 {t('lockMonth')} {monthLabel(period)}</button>}
-            {busy && <div className="small muted" style={{ marginTop: 8 }}>{busy}</div>}
-          </div>
-        )}
+        {m && !found && !folder && actions}
       </div>
     </>
   )
