@@ -86,3 +86,35 @@ export function flipNegative<T extends { total: number; unit_price?: number | nu
     lines: lines.map((l) => ({ ...l, total: r2(-Number(l.total)), unit_price: l.unit_price == null ? l.unit_price : r2(Math.abs(Number(l.unit_price))) })),
   }
 }
+
+type Tax = { rate: number; net: number; tax: number; gross: number }
+const taxOk = (t: Tax) => !t.rate || Math.abs(t.net * t.rate / 100 - t.tax) <= 0.02 + Math.abs(t.net) * 0.00005
+/** AI hay lấy tổng Netto cả hoá đơn gán cho một mức thuế (vd. Mazzola: Netto 2.445,50 in chung cho 7 % và 19 %).
+ *  Dòng thuế có Netto không khớp số thuế -> tính lại Netto từ dòng hàng cùng mức thuế, không được thì Steuer / Satz.
+ *  Chỉ dùng khi sau khi sửa, tổng Brutto các mức thuế khớp tổng hoá đơn (lệch vài cent dồn vào dòng sửa lớn nhất). */
+export function repairTaxes<T extends Tax>(taxes: T[], lines: { total: number | null; rate?: number | null }[], gross: number): T[] {
+  if (!taxes.some((t) => !taxOk(t) && t.tax > 0)) return taxes
+  const sumG = (ts: Tax[]) => r2(ts.reduce((s, t) => s + t.gross, 0))
+  const basis = lines.length ? linesBasis(lines, taxes, gross) : null
+  const fixed: number[] = []
+  const out = taxes.map((t, i) => {
+    if (taxOk(t) || !(t.tax > 0)) return t
+    const own = lines.filter((l) => Number(l.rate) === t.rate)
+    let net = r2(t.tax * 100 / t.rate)
+    if (own.length) {
+      const s = own.reduce((a, l) => a + (Number(l.total) || 0), 0)
+      const cands = basis === 'gross' ? [s / (1 + t.rate / 100)] : basis === 'net' ? [s] : [s, s / (1 + t.rate / 100)]
+      const hit = cands.map(r2).find((c) => taxOk({ ...t, net: c }))
+      if (hit != null) net = hit
+    }
+    fixed.push(i)
+    return { ...t, net, gross: r2(net + t.tax) }
+  })
+  const diff = r2(gross - sumG(out))
+  if (Math.abs(diff) > Math.abs(r2(gross - sumG(taxes))) || Math.abs(diff) > 0.02 * Math.max(1, fixed.length) + 0.03) return taxes
+  if (diff) {
+    const k = fixed.reduce((a, b) => (out[b].net > out[a].net ? b : a))
+    out[k] = { ...out[k], net: r2(out[k].net + diff), gross: r2(out[k].gross + diff) }
+  }
+  return out
+}
