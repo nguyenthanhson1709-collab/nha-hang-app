@@ -56,6 +56,13 @@ export default function Archive() {
   // Sắp xếp "Đã tải lên": theo nhà cung cấp (hoá đơn cùng nơi đứng cạnh nhau) hoặc theo giờ tải lên; nhớ lựa chọn
   const [upSort, setUpSort0] = useState<'sup' | 'time'>(() => { try { return localStorage.getItem('upSort') === 'time' ? 'time' : 'sup' } catch { return 'sup' } })
   const setUpSort = (v: 'sup' | 'time') => { setUpSort0(v); try { localStorage.setItem('upSort', v) } catch { /* bỏ qua */ } }
+  // Ô tích "đã kiểm tra" cho từng chứng từ (đối chiếu với email/giấy tờ), lưu trên máy này
+  const [upChk, setUpChk] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem('upChecked') || '[]')) } catch { return new Set() } })
+  const toggleChk = (id: string) => setUpChk((s0) => {
+    const n = new Set(s0); if (n.has(id)) n.delete(id); else n.add(id)
+    try { localStorage.setItem('upChecked', JSON.stringify([...n].slice(-5000))) } catch { /* bỏ qua */ }
+    return n
+  })
   const upGroups = useMemo(() => {
     if (!ups) return null
     if (upSort === 'time') return [{ key: '', name: '', list: ups }]
@@ -227,7 +234,7 @@ export default function Archive() {
                 </div>
                 {ups === null ? <div className="list"><div className="it muted">…</div></div> : !ups.length ? <div className="list"><div className="it muted">{t('noData')}</div></div> : upGroups!.map((grp) => (
                 <div key={grp.key} style={{ marginBottom: grp.name ? 12 : 0 }}>
-                  {grp.name && <div className="row between small" style={{ padding: '2px 4px 4px' }}><b>{grp.name}{grp.list.length > 1 && <span className="muted"> · {grp.list.length}</span>}</b><b>{eur(grp.list.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
+                  {grp.name && <div className="row between small" style={{ padding: '2px 4px 4px' }}><b>{grp.list.every((d) => upChk.has(d.id)) && <span style={{ color: 'var(--ok)' }}>✓ </span>}{grp.name}{grp.list.length > 1 && <span className="muted"> · {grp.list.length}</span>}</b><b>{eur(grp.list.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
                 <div className="list">
                   {grp.list.map((d) => {
                     const other = d.period !== period
@@ -235,18 +242,20 @@ export default function Archive() {
                     return (
                       <Link className="it" key={d.id} to={`/r/${rid}/doc/${d.id}`}>
                         <div className="grow" style={{ minWidth: 0 }}>
-                          <div className="t">{d.supplier || '—'}</div>
+                          <div className="t">{grp.name ? (d.invoice_no ? `Nr. ${d.invoice_no}` : dmy(d.doc_date)) : d.supplier || '—'}</div>
                           <div className="small muted">{dmy(d.doc_date)}{other && <> · <span className="tag warn">{lang === 'de' ? 'Beleg' : 'HĐ'} {monthLabel(d.period)}</span></>} · {parts.map((p) => LABEL[p.folder]).filter((x, i, a) => a.indexOf(x) === i).join(' + ')}{d.status === 'uploaded' && <> · <span className="tag warn">{t('uploaded')}</span></>}</div>
                           <div className="small muted">⬆ {new Date(d.created_at).toLocaleString(lang === 'de' ? 'de-DE' : 'vi-VN', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</div>
                         </div>
                         <div className="right"><div className="num">{eur(Number(d.gross))}</div>{parts[0]?.method && <PayTag m={parts[0].method.split('+')[0]} />}</div>
+                        <button className={`chk${upChk.has(d.id) ? ' on' : ''}`} aria-pressed={upChk.has(d.id)} title={lang === 'de' ? 'Geprüft' : 'Đã kiểm tra'}
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleChk(d.id) }}>{upChk.has(d.id) ? '✓' : ''}</button>
                       </Link>
                     )
                   })}
                 </div>
                 </div>
                 ))}
-                {ups && ups.length > 0 && <div className="row between small muted" style={{ marginTop: 8 }}><span>{ups.length} Belege</span><b>{eur(ups.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
+                {ups && ups.length > 0 && <div className="row between small muted" style={{ marginTop: 8 }}><span>{ups.length} Belege · ✓ {ups.filter((d) => upChk.has(d.id)).length}/{ups.length}</span><b>{eur(ups.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
               </>
             )}
             {!folder && !up && (
