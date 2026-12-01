@@ -15,15 +15,19 @@ import { aiReadInvoice, aiReadZbon, lastAiError } from '../lib/ai'
 import { autoProblems } from '../lib/autocheck'
 
 type Kind = 'purchase' | 'zbon' | 'sales'
-interface Page { blob: Blob; name: string; type: string; preview: string; blurry: boolean }
+interface Page { blob: Blob; name: string; type: string; preview: string; blurry: boolean; key?: string }
 
 // Hàng đợi ở nền cho lượt lưu của nhân viên (không mất khi chuyển trang trong app)
-const queue = { n: 0, subs: new Set<() => void>() }
-function bump(d: number) { queue.n += d; queue.subs.forEach((f) => f()) }
+const queue = { n: 0, text: '', subs: new Set<() => void>() }
+function bump(d: number) { queue.n += d; if (!queue.n) queue.text = ''; queue.subs.forEach((f) => f()) }
+function say(s: string) { queue.text = s; queue.subs.forEach((f) => f()) }
+// Chung cho mọi lượt trong tab: tránh lưu trùng khi gửi lại cùng file lúc lượt trước chưa xong
+const knownKeys = new Set<string>()
+const sentFiles = new Set<string>()
 if (typeof window !== 'undefined') window.addEventListener('beforeunload', (e) => { if (queue.n > 0) { e.preventDefault(); e.returnValue = '' } })
 
 /** Chạy tối đa 3 việc cùng lúc (AI đọc mỗi hoá đơn mất vài giây) */
-async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 3) {
+async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 5) {
   let next = 0
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (next < items.length) await fn(items[next++]) }))
 }
@@ -90,7 +94,9 @@ export default function Scan() {
   const m = canManage(role)
   const [kind, setKind] = useState<Kind>((sp.get('type') as Kind) || 'purchase')
   const [pages, setPages] = useState<Page[]>([])
-  const [busy, setBusy] = useState('')
+  const [busy, setBusy0] = useState('')
+  const [prep, setPrep] = useState('')
+  const setBusy = (x: string) => { setBusy0(x); if (queue.n) say(x) }
   const [pay, setPay] = useState<PayMethod | null>(null)
   const [staffDone, setStaffDone] = useState(false)
   const [scanner, setScanner] = useState(false)
@@ -104,17 +110,20 @@ export default function Scan() {
 
   async function addFiles(fl: FileList | null) {
     if (!fl) return
-    const add: Page[] = []
-    for (const f of Array.from(fl)) {
+    const add: Page[] = [], list = Array.from(fl)
+    for (const [i, f] of list.entries()) {
+      if (list.length > 3) setPrep(`🖼 ${i + 1}/${list.length}`)
+      const key = `${f.name}|${f.size}|${f.lastModified}`
       if (f.type.startsWith('image/')) {
         // Không cắt mép tự động: giữ nguyên cả tờ hoá đơn, chỉ giảm dung lượng, AI tự đọc
         const blob = await compressImage(f)
         const sh = await sharpness(blob)
-        add.push({ blob, name: f.name.replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', preview: URL.createObjectURL(blob), blurry: sh < BLUR_LIMIT })
+        add.push({ blob, name: f.name.replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', preview: URL.createObjectURL(blob), blurry: sh < BLUR_LIMIT, key })
       } else {
-        add.push({ blob: f, name: f.name, type: f.type || (f.name.endsWith('.xml') ? 'application/xml' : ''), preview: '', blurry: false })
+        add.push({ blob: f, name: f.name, type: f.type || (f.name.endsWith('.xml') ? 'application/xml' : ''), preview: '', blurry: false, key })
       }
     }
+    setPrep('')
     setPages((p) => [...p, ...add])
   }
 
@@ -137,7 +146,7 @@ export default function Scan() {
     ;(async () => {
       try {
         const groups = await splitScan(rr, ps)
-        const known = new Set<string>()
+        const known = knownKeys
         let ok = 0, dup = 0, err = ''
         await eachParallel(groups, async (g) => {
           try { if (await saveInvoice(rr, g, { manage: false, pay: null, categories, known })) ok++; else dup++ }
@@ -151,7 +160,11 @@ export default function Scan() {
 
   async function process() {
     if (!pages.length || !r) return
+    const keys = pages.map((p) => p.key).filter(Boolean) as string[]
+    if (keys.length && keys.every((k) => sentFiles.has(k)) && !window.confirm(t('resendWarn'))) return
+    keys.forEach((k) => sentFiles.add(k))
     if (!m && kind === 'purchase') return staffSave()
+    bump(1)
     try {
       setBusy(t('reading'))
       if (kind !== 'zbon') {
@@ -159,7 +172,7 @@ export default function Scan() {
         const all: ScanGroup = { blobs: pages.map((p) => p.blob), types: pages.map((p) => p.type), names: pages.map((p) => p.name), pages: '' }
         const groups = kind === 'purchase' ? await splitScan(rid!, pages, setBusy) : [all]
         if (groups.length > 1) {
-          const known = new Set<string>()
+          const known = knownKeys
           let auto = 0, open = 0, dup = 0, done = 0
           setBusy(`📄 0/${groups.length}`)
           await eachParallel(groups, async (g) => {
@@ -195,7 +208,7 @@ export default function Scan() {
       nav(`/r/${rid}/z/new`, { state: { parsed: z, files, ocr_text: text } })
     } catch (e) {
       toast(errMsg(e)); setBusy('')
-    }
+    } finally { bump(-1) }
   }
 
   if (!r) return null
@@ -215,7 +228,7 @@ export default function Scan() {
           </div>
         )}
         {staffDone && <div className="alert ok">✓ {t('staffQueued')} {t('staffNote')}</div>}
-        {queue.n > 0 && <div className="alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span className="spinner" style={{ width: 18, height: 18, flex: 'none' }} />{t('staffWorking', { n: String(queue.n) })}</div>}
+        {(queue.n > 0 || prep) && <div className="alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'sticky', top: 0, zIndex: 3 }}><span className="spinner" style={{ width: 18, height: 18, flex: 'none' }} /><span>{prep ? `${t('preparing')} ${prep}` : <>{queue.text && <b>{queue.text} · </b>}{t('staffWorking', { n: String(queue.n) })}</>}</span></div>}
 
         <input ref={cam} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
         <input ref={pick} type="file" accept="image/*,application/pdf,.xml,text/xml,application/xml" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
