@@ -1,7 +1,7 @@
 // Trang Ngân hàng của quán: kết nối tài khoản (vd. Berliner Volksbank) qua Open Banking - Enable Banking, CHỈ ĐỌC.
 // Chủ đăng nhập trên trang của ngân hàng (SecureGo plus), app không bao giờ thấy PIN. Số dư mặc định che mờ + nút con mắt.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link as RLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { supabase, errMsg } from '../lib/supabase'
 import { canManage, useApp, useRole } from '../lib/app'
 import { useLang } from '../lib/i18n'
@@ -12,9 +12,44 @@ import { MonthBar } from '../components/MonthBar'
 
 interface BankApp { app_id: string; has_key: boolean; updated_at: string }
 interface Link { id: string; restaurant_id: string; aspsp_name: string; status: 'pending' | 'active' | 'expired' | 'error'; valid_until: string | null; last_sync_at: string | null; last_error: string | null; last_error_at: string | null; created_at: string }
-interface Account { uid: string; link_id: string; iban: string | null; name: string | null; currency: string | null; balance: number | null; balance_type: string | null; balance_at: string | null }
-interface Tx { id: string; iban: string | null; booking_date: string | null; value_date: string | null; amount: number; currency: string | null; counterparty: string | null; counterparty_iban: string | null; purpose: string | null; status: string | null }
+interface Account { uid: string; link_id: string; iban: string | null; name: string | null; currency: string | null; balance: number | null; balance_type: string | null; balance_at: string | null; enabled: boolean }
+interface Tx { id: string; iban: string | null; booking_date: string | null; value_date: string | null; amount: number; currency: string | null; counterparty: string | null; counterparty_iban: string | null; purpose: string | null; status: string | null; btc?: { code?: string; sub_code?: string; description?: string } | null; kb_state?: 'booked' | 'matched' | 'skip' | null }
 interface Aspsp { name: string; country: string; logo?: string; psu_types?: string[]; beta?: boolean; max_days?: number | null }
+
+// Loại thanh toán theo mã giao dịch ngân hàng (ISO 20022 Bank Transaction Code: domain / family / sub-family)
+const PAY: Record<string, [string, string]> = {
+  cash: ['Nộp tiền mặt (Einzahlung)', 'Bareinzahlung'],
+  in: ['Tiền chuyển đến', 'Überweisungseingang'],
+  out: ['Chuyển khoản đi', 'Überweisung'],
+  instant: ['Chuyển khoản tức thì', 'Echtzeitüberweisung'],
+  standing: ['Lệnh chuyển định kỳ', 'Dauerauftrag'],
+  debit: ['Ghi nợ tự động (Lastschrift)', 'Lastschrift'],
+  b2b: ['Ghi nợ doanh nghiệp (Firmenlastschrift)', 'Firmenlastschrift'],
+  card: ['Thanh toán thẻ', 'Kartenzahlung'],
+  fee: ['Phí tài khoản', 'Kontoführung / Entgelte'],
+  returned: ['Bị trả lại', 'Rückbuchung'],
+  other: ['Khác', 'Sonstiges'],
+}
+/** Nộp tiền mặt vào tài khoản (giống isCashDeposit trong supabase/functions/nh-bank/bank.ts) */
+function isCashDeposit(t: Pick<Tx, 'btc' | 'amount' | 'purpose'>) {
+  if (!(Number(t.amount) > 0)) return false
+  const p = t.purpose || ''
+  if (/bareinzahl|einzahlung|cash ?deposit/i.test(p)) return true
+  return t.btc?.code === 'NTAV' && /girocard|\bGA\b|SB |CRS|Einzahl/i.test(p)
+}
+function payType(t: Pick<Tx, 'btc' | 'amount' | 'purpose'>): string {
+  if (isCashDeposit(t)) return 'cash'
+  const d = t.btc?.description || '', c = t.btc?.code || '', sc = t.btc?.sub_code || ''
+  if (d === 'ACMT') return 'fee'
+  if (sc === 'RRTN' || c === 'RRTN') return 'returned'
+  if (c === 'RCDT' || c === 'RRCT') return 'in'
+  if (c === 'RDDT' || c === 'IDDT') return sc === 'BBDD' ? 'b2b' : 'debit'
+  if (c === 'CCRD' || c === 'DCRD' || sc === 'POSD') return 'card'
+  if (sc === 'STDO') return 'standing'
+  if (c === 'IRCT') return 'instant'
+  if (c === 'ICDT') return 'out'
+  return t.amount > 0 && d === 'PMNT' ? 'in' : 'other'
+}
 
 const REDIRECT = location.hostname === 'localhost' ? 'http://localhost:5173/' : 'https://app.vietbowlmitte.de/'
 
@@ -59,6 +94,16 @@ function Eye({ open }: { open: boolean }) {
   )
 }
 
+/** Số tiền mặc định làm mờ; bấm vào số (hoặc nút con mắt) để hiện tất cả */
+function Money({ v, show, onToggle, sign = false, color = true }: { v: number; show: boolean; onToggle: () => void; sign?: boolean; color?: boolean }) {
+  return (
+    <span className="num" onClick={(e) => { e.stopPropagation(); onToggle() }} aria-hidden={!show}
+      style={{ filter: show ? undefined : 'blur(7px)', userSelect: show ? undefined : 'none', transition: 'filter .2s', cursor: 'pointer', whiteSpace: 'nowrap', color: color ? (v < 0 ? 'var(--err, #dc2626)' : 'var(--ok, #16a34a)') : undefined }}>
+      {sign && v > 0 ? '+' : ''}{eur(v)}
+    </span>
+  )
+}
+
 export default function Bank() {
   const { rid } = useParams()
   const r = useRestaurant(rid)
@@ -74,11 +119,14 @@ export default function Bank() {
   const [period, setPeriod] = useState(thisMonth())
   const [iban, setIban] = useState('')
   const [q, setQ] = useState('')
+  const [ptype, setPtype] = useState('')
   const [busy, setBusy] = useState('')
   const [showBal, setShowBal] = useState(false)
   const [setup, setSetup] = useState<{ app_id: string; pem: string; file: string } | null>(null)
   const [pick, setPick] = useState<{ list: Aspsp[] | null; q: string; err: string } | null>(null)
+  const [choose, setChoose] = useState<{ link: Link; on: Set<string> } | null>(null)
   const autoSynced = useRef(false)
+  const autoChoose = useRef(false)
 
   const load = useCallback(async () => {
     const { from, to } = monthRange(period)
@@ -86,7 +134,7 @@ export default function Bank() {
       owner ? supabase.from('nh_bank_app').select('*').eq('id', 1).maybeSingle() : Promise.resolve({ data: null }),
       supabase.from('nh_bank_links').select('*').eq('restaurant_id', rid!).order('created_at'),
       supabase.from('nh_bank_accounts').select('*').eq('restaurant_id', rid!).order('iban'),
-      supabase.from('nh_bank_tx').select('id, iban, booking_date, value_date, amount, currency, counterparty, counterparty_iban, purpose, status').eq('restaurant_id', rid!).gte('booking_date', from).lte('booking_date', to).order('booking_date', { ascending: false }).limit(2000),
+      supabase.from('nh_bank_tx').select('id, iban, booking_date, value_date, amount, currency, counterparty, counterparty_iban, purpose, status, kb_state, btc:raw->bank_transaction_code').eq('restaurant_id', rid!).gte('booking_date', from).lte('booking_date', to).order('booking_date', { ascending: false }).limit(2000),
     ])
     setApp((a.data as BankApp) || null)
     setLinks(((l.data || []) as Link[]).filter((x) => x.status !== 'pending' || Date.now() - new Date(x.created_at).getTime() < 3600000))
@@ -102,6 +150,8 @@ export default function Bank() {
       const errs = (res.results || []).filter((x: { error?: string }) => x.error)
       if (errs.length) toast(errs.map((x: { bank: string; error: string; message: string }) => `${x.bank}: ${ERR[x.error]?.[de ? 1 : 0] || x.message}`).join(' · '))
       else if (!quiet) toast(de ? 'Aktualisiert' : 'Đã cập nhật')
+      const booked = (res.results || []).reduce((n: number, x: { kassenbuch?: { booked?: number } }) => n + (x.kassenbuch?.booked || 0), 0)
+      if (booked) toast(de ? `${booked} Bareinzahlung(en) ins Kassenbuch eingetragen` : `Đã ghi ${booked} lần nộp tiền vào Kassenbuch`)
     } catch (e) { if (!quiet) toast(errMsg(e)) }
     setBusy(''); load()
   }, [rid, de, load])
@@ -113,6 +163,13 @@ export default function Bank() {
     if (act.length && act.some((l) => !l.last_sync_at || Date.now() - new Date(l.last_sync_at).getTime() > 3600000)) { autoSynced.current = true; sync(true) }
   }, [links, sync])
 
+  // Kết nối trả về nhiều tài khoản mà chưa chọn cái nào: mở luôn bảng chọn cho chủ
+  useEffect(() => {
+    if (!owner || !links || autoChoose.current) return
+    const l = links.find((x) => x.status === 'active' && accs.some((a) => a.link_id === x.id) && !accs.some((a) => a.link_id === x.id && a.enabled))
+    if (l) { autoChoose.current = true; setChoose({ link: l, on: new Set() }) }
+  }, [owner, links, accs])
+
   if (!r || !canManage(role)) return null
   const ready = !!app?.has_key
 
@@ -122,8 +179,8 @@ export default function Bank() {
     if (f.size > 20000) { toast(de ? 'Datei zu groß – bitte die .pem-Datei wählen' : 'File quá lớn – hãy chọn file .pem'); return }
     const text = await f.text()
     if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(text)) { toast(ERR.invalid_key[de ? 1 : 0]); return }
-    const id = f.name.replace(/\.pem$/i, '')
-    setSetup({ ...setup, pem: text, file: f.name, app_id: setup.app_id || (/^[0-9a-f-]{36}$/i.test(id) ? id : '') })
+    const id = f.name.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] || ''
+    setSetup((s) => s && { ...s, pem: text, file: f.name, app_id: s.app_id.trim() || id })
   }
   async function saveSetup() {
     if (!setup) return
@@ -150,6 +207,27 @@ export default function Bank() {
       location.href = res.url
     } catch (e) { toast(errMsg(e)); setBusy('') }
   }
+  async function saveChoose() {
+    if (!choose) return
+    setBusy('choose')
+    try {
+      const res = await bankCall({ action: 'select_accounts', link_id: choose.link.id, uids: [...choose.on] }, de)
+      toast(res.sync_error || (de ? 'Gespeichert' : 'Đã lưu'))
+      setChoose(null)
+    } catch (e) { toast(errMsg(e)) }
+    setBusy(''); load()
+  }
+  async function bookDeposit(t: Tx) {
+    setBusy('dep' + t.id)
+    try {
+      const res = await bankCall({ action: 'book_deposit', restaurant_id: rid, tx_ids: [t.id] }, de)
+      toast(res.booked ? (de ? 'Ins Kassenbuch eingetragen (Geldtransit an Bank)' : 'Đã ghi vào Kassenbuch (Geldtransit an Bank)')
+        : res.matched ? (de ? 'Steht schon im Kassenbuch – verknüpft' : 'Kassenbuch đã có dòng này – đã nối lại')
+        : res.locked ? (de ? 'Monat ist abgeschlossen – nicht eingetragen' : 'Tháng đã khoá sổ – không ghi')
+        : (de ? 'Nichts zu tun' : 'Không có gì để ghi'))
+    } catch (e) { toast(errMsg(e)) }
+    setBusy(''); load()
+  }
   async function remove(l: Link) {
     if (!confirm(de ? `Verbindung zu ${l.aspsp_name} trennen? Bereits geladene Umsätze bleiben gespeichert.` : `Ngắt kết nối ${l.aspsp_name}? Giao dịch đã lấy về vẫn được giữ.`)) return
     setBusy('remove')
@@ -157,10 +235,14 @@ export default function Bank() {
     setBusy(''); load()
   }
 
-  const shown = txs.filter((t) => (!iban || t.iban === iban) && (!q || `${t.counterparty} ${t.purpose} ${t.counterparty_iban}`.toLowerCase().includes(q.toLowerCase())))
+  const off = new Set(accs.filter((a) => !a.enabled && !accs.some((b) => b.enabled && b.iban === a.iban)).map((a) => a.iban))
+  const base = txs.filter((t) => !off.has(t.iban) && (!iban || t.iban === iban))
+  const byType = new Map<string, { n: number; sum: number }>()
+  for (const t of base) { const k = payType(t), v = byType.get(k) || { n: 0, sum: 0 }; v.n++; v.sum = r2(v.sum + Number(t.amount)); byType.set(k, v) }
+  const shown = base.filter((t) => (!ptype || payType(t) === ptype) && (!q || `${t.counterparty} ${t.purpose} ${t.counterparty_iban}`.toLowerCase().includes(q.toLowerCase())))
   const inSum = r2(shown.filter((t) => t.amount > 0).reduce((a, t) => a + Number(t.amount), 0))
   const outSum = r2(shown.filter((t) => t.amount < 0).reduce((a, t) => a + Number(t.amount), 0))
-  const ibans = [...new Set([...accs.map((a) => a.iban), ...txs.map((t) => t.iban)].filter(Boolean))] as string[]
+  const ibans = [...new Set([...accs.filter((a) => a.enabled).map((a) => a.iban), ...txs.map((t) => t.iban)].filter((x) => x && !off.has(x)))] as string[]
   const filteredBanks = (pick?.list || []).filter((a) => !pick?.q || a.name.toLowerCase().includes(pick.q.toLowerCase()))
 
   return (
@@ -189,7 +271,8 @@ export default function Bank() {
 
           {links.map((l) => {
             const left = daysLeft(l.valid_until)
-            const la = accs.filter((a) => a.link_id === l.id)
+            const all = accs.filter((a) => a.link_id === l.id)
+            const la = all.filter((a) => a.enabled)
             return (
               <div className="card" key={l.id}>
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -222,8 +305,9 @@ export default function Bank() {
                     </div>
                   </div>
                 ))}
-                {l.status === 'active' && !la.length && <div className="small muted" style={{ marginTop: 8 }}>{de ? 'Keine Konten freigegeben. Bei Enable Banking müssen die Konten zuerst mit „Activate by linking accounts“ verknüpft sein.' : 'Ngân hàng không trả về tài khoản nào. Trên Enable Banking cần nối tài khoản trước bằng „Activate by linking accounts“.'}</div>}
-                {owner && <div className="row" style={{ marginTop: 10 }}><button className="ghost small" disabled={!!busy} onClick={() => remove(l)}>{de ? 'Verbindung trennen' : 'Ngắt kết nối'}</button></div>}
+                {l.status === 'active' && all.length > 0 && !la.length && <div className="small muted" style={{ marginTop: 8 }}>{de ? `${all.length} Konten gefunden – bitte wählen, welche zu diesem Restaurant gehören.` : `Tìm thấy ${all.length} tài khoản – hãy chọn tài khoản nào thuộc quán này.`}</div>}
+                {l.status === 'active' && !all.length && <div className="small muted" style={{ marginTop: 8 }}>{de ? 'Keine Konten freigegeben. Bei Enable Banking müssen die Konten zuerst mit „Activate by linking accounts“ verknüpft sein.' : 'Ngân hàng không trả về tài khoản nào. Trên Enable Banking cần nối tài khoản trước bằng „Activate by linking accounts“.'}</div>}
+                {owner && <div className="row" style={{ marginTop: 10, gap: 6, flexWrap: 'wrap' }}>{all.length > 1 && <button className="small" disabled={!!busy} onClick={() => setChoose({ link: l, on: new Set(la.map((a) => a.uid)) })}>{de ? `Konten wählen (${la.length}/${all.length})` : `Chọn tài khoản (${la.length}/${all.length})`}</button>}<button className="ghost small" disabled={!!busy} onClick={() => remove(l)}>{de ? 'Verbindung trennen' : 'Ngắt kết nối'}</button></div>}
               </div>
             )
           })}
@@ -233,7 +317,7 @@ export default function Bank() {
             <button className="ghost" onClick={() => setSetup({ app_id: app?.app_id || '', pem: '', file: '' })}>{de ? 'Enable Banking Einstellungen' : 'Cài đặt Enable Banking'}</button>
           </div>}
 
-          {(txs.length > 0 || accs.length > 0) && <>
+          {(txs.length > 0 || accs.some((a) => a.enabled)) && <>
             <MonthBar value={period} onChange={setPeriod} />
             <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
               {ibans.length > 1 && <select value={iban} onChange={(e) => setIban(e.target.value)} style={{ width: 'auto' }}>
@@ -242,9 +326,26 @@ export default function Bank() {
               </select>}
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={de ? 'Suchen (Name, Verwendungszweck)' : 'Tìm (tên, nội dung)'} style={{ flex: 1, minWidth: 160 }} />
             </div>
+            {byType.size > 0 && <div className="card" style={{ padding: '10px 12px' }}>
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                <span className="small muted">{de ? 'Nach Zahlungsart (antippen zum Filtern)' : 'Theo loại thanh toán (bấm để lọc)'}</span>
+                <button className="ghost small" onClick={() => setShowBal(!showBal)} aria-label={showBal ? (de ? 'Beträge ausblenden' : 'Ẩn số tiền') : (de ? 'Beträge anzeigen' : 'Hiện số tiền')} title={showBal ? (de ? 'Beträge ausblenden' : 'Ẩn số tiền') : (de ? 'Beträge anzeigen' : 'Hiện số tiền')}><Eye open={showBal} /></button>
+              </div>
+              {Object.keys(PAY).filter((k) => byType.has(k)).map((k) => {
+                const v = byType.get(k)!
+                return (
+                  <button key={k} className={`ghost block${ptype === k ? ' active' : ''}`} onClick={() => setPtype(ptype === k ? '' : k)}
+                    style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '6px 8px', textAlign: 'left', fontWeight: ptype === k ? 700 : undefined, background: ptype === k ? 'var(--hover, rgba(127,127,127,.15))' : undefined }}>
+                    <span>{PAY[k][de ? 1 : 0]} <span className="small muted">· {v.n}</span></span>
+                    <Money v={v.sum} sign show={showBal} onToggle={() => setShowBal(!showBal)} />
+                  </button>
+                )
+              })}
+              {ptype && <button className="small" style={{ marginTop: 6 }} onClick={() => setPtype('')}>{de ? 'Alle anzeigen' : 'Hiện tất cả'}</button>}
+            </div>}
             <div className="row small" style={{ gap: 16, marginBottom: 8 }}>
-              <span>{de ? 'Eingänge' : 'Tiền vào'}: <b className="num" style={{ color: 'var(--ok, #16a34a)' }}>{eur(inSum)}</b></span>
-              <span>{de ? 'Ausgänge' : 'Tiền ra'}: <b className="num" style={{ color: 'var(--err, #dc2626)' }}>{eur(outSum)}</b></span>
+              <span>{de ? 'Eingänge' : 'Tiền vào'}: <b><Money v={inSum} show={showBal} onToggle={() => setShowBal(!showBal)} /></b></span>
+              <span>{de ? 'Ausgänge' : 'Tiền ra'}: <b><Money v={outSum} show={showBal} onToggle={() => setShowBal(!showBal)} /></b></span>
             </div>
             <div className="tbl-wrap">
               <table className="kb">
@@ -256,12 +357,16 @@ export default function Bank() {
                 <tbody>
                   {shown.map((t) => (
                     <tr key={t.id}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{t.booking_date ? dmy(t.booking_date) : '—'}{t.status === 'PDNG' ? <div className="small muted">{de ? 'vorgemerkt' : 'đang chờ'}</div> : null}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{t.booking_date ? dmy(t.booking_date) : '—'}{t.status === 'PDNG' ? <div className="small muted">{de ? 'vorgemerkt' : 'đang chờ'}</div> : null}<div><span className="tag" style={{ fontSize: '.72rem' }}>{PAY[payType(t)][de ? 1 : 0]}</span></div></td>
                       <td style={{ minWidth: 200 }}>
                         <div><b>{t.counterparty || '—'}</b></div>
                         {t.purpose && <div className="small muted" style={{ wordBreak: 'break-word' }}>{t.purpose}</div>}
                       </td>
-                      <td className="num" style={{ whiteSpace: 'nowrap', color: t.amount < 0 ? 'var(--err, #dc2626)' : 'var(--ok, #16a34a)' }}>{t.amount > 0 ? '+' : ''}{eur(Number(t.amount))}</td>
+                      <td className="num"><Money v={Number(t.amount)} sign show={showBal} onToggle={() => setShowBal(!showBal)} />
+                        {isCashDeposit(t) && <div style={{ marginTop: 4 }}>{t.kb_state === 'booked' || t.kb_state === 'matched'
+                          ? <RLink className="small" to={`/r/${rid}/kb`}>✓ Kassenbuch</RLink>
+                          : <button className="small" disabled={!!busy} onClick={() => bookDeposit(t)} title={de ? 'Als Geldtransit an Bank ins Kassenbuch' : 'Ghi Geldtransit an Bank vào Kassenbuch'}>{busy === 'dep' + t.id ? '…' : '→ Kassenbuch'}</button>}</div>}
+                      </td>
                     </tr>
                   ))}
                   {!shown.length && <tr><td colSpan={3} className="muted">{de ? 'Keine Umsätze in diesem Monat' : 'Tháng này chưa có giao dịch'}</td></tr>}
@@ -286,6 +391,19 @@ export default function Bank() {
           <label className="f"><span>Application ID</span><input value={setup.app_id} autoComplete="off" spellCheck={false} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" onChange={(e) => setSetup({ ...setup, app_id: e.target.value })} /></label>
           <div className="small muted" style={{ margin: '-4px 0 10px' }}>{de ? 'Der Schlüssel wird nur auf dem Server gespeichert und nie wieder angezeigt.' : 'Khoá chỉ cất trên máy chủ, app không bao giờ hiện lại.'}</div>
           <button className="primary block" disabled={!!busy} onClick={saveSetup}>{busy === 'setup' ? '…' : (de ? 'Prüfen und speichern' : 'Kiểm tra và lưu')}</button>
+        </>}
+      </Sheet>
+
+      <Sheet open={!!choose} onClose={() => setChoose(null)} title={de ? 'Konten für dieses Restaurant' : 'Tài khoản của quán này'}>
+        {choose && <>
+          <div className="small muted" style={{ marginBottom: 10 }}>{de ? `Nur die markierten Konten werden bei ${r.name} angezeigt und abgerufen.` : `Chỉ tài khoản được tích mới hiện và được lấy số ở ${r.name}.`}</div>
+          {accs.filter((a) => a.link_id === choose.link.id).map((a) => (
+            <label key={a.uid} className="row" style={{ gap: 10, marginBottom: 8, alignItems: 'center' }}>
+              <input type="checkbox" style={{ width: 'auto' }} checked={choose.on.has(a.uid)} onChange={(e) => { const on = new Set(choose.on); if (e.target.checked) on.add(a.uid); else on.delete(a.uid); setChoose({ ...choose, on }) }} />
+              <span><b>{fmtIban(a.iban) || a.uid}</b>{a.name ? <span className="small muted"> · {a.name}</span> : null}</span>
+            </label>
+          ))}
+          <button className="primary block" disabled={!!busy} onClick={saveChoose}>{busy === 'choose' ? '…' : (de ? 'Speichern' : 'Lưu')}</button>
         </>}
       </Sheet>
 
@@ -327,7 +445,7 @@ export function BankCallback() {
     ;(async () => {
       try {
         const res = await bankCall({ action: 'callback', code: p.get('code'), state: p.get('state'), error: p.get('error'), error_description: p.get('error_description') }, de)
-        toast(de ? `Verbunden · ${res.accounts} Konto/Konten` : `Đã kết nối · ${res.accounts} tài khoản`)
+        toast(res.accounts > 1 && !res.enabled ? (de ? `Verbunden · ${res.accounts} Konten gefunden – bitte wählen` : `Đã kết nối · tìm thấy ${res.accounts} tài khoản – hãy chọn tài khoản của quán`) : (de ? `Verbunden · ${res.enabled ?? res.accounts} Konto/Konten` : `Đã kết nối · ${res.enabled ?? res.accounts} tài khoản`))
         if (res.sync_error) toast(res.sync_error)
         nav(`/r/${res.restaurant_id}/bank`, { replace: true })
       } catch (e) {

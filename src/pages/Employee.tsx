@@ -19,6 +19,7 @@ import { baseSalary, empTypeOf, hourlyOf, splitName } from '../lib/payslip'
 import { DateField } from '../components/PeriodBar'
 import { ComboInput, Money, Sheet, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import PdfSheet from '../components/PdfSheet'
+import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
 
@@ -145,7 +146,7 @@ export default function EmployeePage() {
       setHs(s as HrSettings | null)
       if (isNew) { setE(emptyEmployee((s as HrSettings | null)?.company_name || null)); setDocs([]); setContracts([]); setPending([]); return }
       const { data, error } = await supabase.from('nh_employees').select('*').eq('id', eid!).maybeSingle()
-      if (error || !data) { toast(error ? errMsg(error) : T('Không tìm thấy nhân viên', 'Mitarbeiter nicht gefunden')); nav(`/r/${rid}/hr`, { replace: true }); return }
+      if (error || !data) { toast(error ? errMsg(error) : T('Không tìm thấy nhân viên', 'Mitarbeiter nicht gefunden')); nav(`/r/${rid}/hr/list`, { replace: true }); return }
       setE(data as Employee)
       loadChildren()
     })()
@@ -162,7 +163,7 @@ export default function EmployeePage() {
   useEffect(() => { if (e?.photo) hrSignedUrl(e.photo).then(setPhotoUrl); else setPhotoUrl('') }, [e?.photo])
 
   if (!r || !canManage(role)) return null
-  if (!e) return <><Top title={T('Nhân viên', 'Mitarbeiter')} back={`/r/${rid}/hr`} /><Spinner /></>
+  if (!e) return <><Top title={T('Nhân viên', 'Mitarbeiter')} back={`/r/${rid}/hr/list`} /><Spinner /></>
 
   const set = (p: Partial<Employee>) => setE({ ...e, ...p })
   const txt = (k: keyof Employee) => ({ value: (e[k] as string | null) || '', onChange: (ev: { target: { value: string } }) => set({ [k]: ev.target.value || null } as Partial<Employee>) })
@@ -314,7 +315,7 @@ export default function EmployeePage() {
     const { error } = await supabase.from('nh_employees').delete().eq('id', eid!)
     if (error) { toast(errMsg(error)); return }
     if (paths.length) await supabase.storage.from(HR_BUCKET).remove(paths)
-    nav(`/r/${rid}/hr`, { replace: true })
+    nav(`/r/${rid}/hr/list`, { replace: true })
   }
 
   const yn = (k: 'work_permitted' | 'multiple_employment') => (
@@ -335,7 +336,7 @@ export default function EmployeePage() {
     if (k === 'birth_date' || k === 'entry_date' || k === 'residence_permit_until') return dmy(v as string)
     if (k === 'gross_monthly' || k === 'hourly_wage') return eur(Number(v))
     if (k === 'employment_type') return EMP_TYPES[v as EmpType][li]
-    if (k === 'work_permitted' || k === 'multiple_employment') return v ? T('Có', 'Ja') : T('Không', 'Nein')
+    if (k === 'work_permitted' || k === 'multiple_employment' || k === 'surcharge_eligible') return v ? T('Có', 'Ja') : T('Không', 'Nein')
     if (k === 'job_title') return de || !jobInfo(String(v)) ? String(v) : `${jobInfo(String(v))![1]} · ${v}`
     if (k === 'weekly_hours') return `${String(v).replace('.', ',')} ${T('giờ / tuần', 'Std. / Woche')}`
     if (k === 'work_days') return `${String(v).replace('.', ',')} ${T('ngày / tuần', 'Tage / Woche')}`
@@ -351,7 +352,7 @@ export default function EmployeePage() {
     residence_permit: L('Giấy phép cư trú', 'Aufenthaltstitel'), residence_permit_until: L('Hết hạn ngày', 'gültig bis'), work_permitted: L('Được phép làm việc', 'Erwerbstätigkeit gestattet'),
     company: L('Công ty', 'Firma'), personnel_no: L('Mã nhân viên', 'Personal-Nr.'), entry_date: L('Ngày vào làm', 'Eintrittsdatum'), job_title: L('Vị trí', 'Tätigkeit'),
     employment_type: L('Hợp đồng', 'Beschäftigungsart'), weekly_hours: L('Giờ làm', 'Arbeitszeit'), work_days: L('Ngày làm', 'Arbeitstage'), daily_hours: L('Giờ mỗi ngày', 'tägl. Arbeitszeit'), gross_monthly: L('Lương tháng', 'Monatslohn'),
-    hourly_wage: L('Lương giờ', 'Stundenlohn'), vacation_days: L('Ngày phép', 'Urlaubsanspruch'), vacation_year: L('Phép năm nay', 'Jahresurlaub'), vacation_left: L('Phép còn lại', 'Resturlaub'), multiple_employment: L('Làm thêm nơi khác', 'Mehrfachbeschäftigung'),
+    hourly_wage: L('Lương giờ', 'Stundenlohn'), vacation_days: L('Ngày phép', 'Urlaubsanspruch'), vacation_year: L('Phép năm nay', 'Jahresurlaub'), vacation_left: L('Phép còn lại', 'Resturlaub'), multiple_employment: L('Làm thêm nơi khác', 'Mehrfachbeschäftigung'), surcharge_eligible: L('Được phụ cấp đêm/CN/lễ', 'Zuschlagsberechtigt'),
     tax_id: L('Mã số thuế', 'Steuer-ID'), pension_no: L('Số BH hưu trí', 'RV-Nummer'), tax_class: L('Bậc thuế', 'Steuerklasse'),
     health_insurance: L('Bảo hiểm y tế', 'Krankenkasse'), iban: 'IBAN', bic: 'BIC', bank_name: L('Ngân hàng', 'Bank'), note: L('Ghi chú', 'Notiz'),
   }
@@ -372,7 +373,7 @@ export default function EmployeePage() {
     residence: { title: T('Cư trú và lao động', 'Aufenthalt und Erwerbstätigkeit'), icon: 'shield', fields: [
       { k: 'residence_permit' }, { k: 'residence_permit_until' }, { k: 'work_permitted' }] },
     pay: { title: T('Lương và giờ làm', 'Vergütung und Arbeitszeit'), icon: 'wallet', fields: [
-      { k: 'gross_monthly' }, { k: 'hourly_wage' }, { k: 'weekly_hours' }, { k: 'work_days' }, { k: 'daily_hours' }] },
+      { k: 'gross_monthly' }, { k: 'hourly_wage' }, { k: 'weekly_hours' }, { k: 'work_days' }, { k: 'daily_hours' }, { k: 'surcharge_eligible' }] },
     tax: { title: T('Thuế và bảo hiểm', 'Steuer und Sozialversicherung'), icon: 'shield', fields: [
       { k: 'tax_id', fixed: true }, { k: 'pension_no', fixed: true }, { k: 'tax_class' }, { k: 'health_insurance' }] },
     bank: { title: T('Tài khoản ngân hàng', 'Bankverbindung'), icon: 'bank', fields: [{ k: 'iban' }, { k: 'bic' }, { k: 'bank_name' }] },
@@ -440,7 +441,7 @@ export default function EmployeePage() {
     switch (k) {
       case 'birth_date': return <input type="date" value={(v as string) || ''} onChange={(ev) => sv(ev.target.value)} />
       case 'entry_date': case 'residence_permit_until': return <DateField allowEmpty value={(v as string) || null} onChange={(x) => up({ [k]: x } as Partial<Employee>)} />
-      case 'work_permitted': case 'multiple_employment': return (
+      case 'work_permitted': case 'multiple_employment': case 'surcharge_eligible': return (
         <div className="seg">
           <button className={v === true ? 'sel' : ''} onClick={() => up({ [k]: v === true ? null : true } as Partial<Employee>)}>{T('Có', 'Ja')}</button>
           <button className={v === false ? 'sel' : ''} onClick={() => up({ [k]: v === false ? null : false } as Partial<Employee>)}>{T('Không', 'Nein')}</button>
@@ -591,7 +592,7 @@ export default function EmployeePage() {
 
   if (isNew) return (
     <>
-      <Top title={T('Nhân viên mới', 'Neuer Mitarbeiter')} sub={r.name} back={`/r/${rid}/hr`} />
+      <Top title={T('Nhân viên mới', 'Neuer Mitarbeiter')} sub={r.name} back={`/r/${rid}/hr/list`} />
       <div className="page">
         {warns.map((w) => <div key={w} className="alert warn">{w}</div>)}
         <label className="btn block drop" style={{ marginBottom: 12 }} {...dropProps((fl) => fromPayslip(fl))}>
@@ -805,7 +806,7 @@ export default function EmployeePage() {
   )
   const workTimeCard = (o: { flat?: boolean } = {}) => (
     <Group icon={<GIcon k="calendar" />} title={T('Giờ làm theo tháng', 'Arbeitszeiten je Monat')} flat={o.flat}>
-            <WorkTime eid={eid!} name={`${e.first_name} ${e.last_name}`.trim()} pnr={e.personnel_no || null} company={hs?.company_name || e.company || r.name} de={de} download={download}
+            <WorkTime eid={eid!} name={`${e.first_name} ${e.last_name}`.trim()} pnr={e.personnel_no || null} company={hs?.company_name || e.company || r.name} de={de} download={download} noZ={noSurcharge(e)}
               contract={e.work_days != null && e.daily_hours != null ? `${String(e.work_days).replace('.', ',')} Tage/Woche × ${String(e.daily_hours).replace('.', ',')} Std.` : null} />
     </Group>
   )
@@ -840,7 +841,7 @@ export default function EmployeePage() {
 
   return (
     <>
-      <Top title={T('Hồ sơ nhân viên', 'Personalakte')} sub={r.name} back={`/r/${rid}/hr`}
+      <Top title={T('Hồ sơ nhân viên', 'Personalakte')} sub={r.name} back={`/r/${rid}/hr/list`}
         className={mobile ? 'top-compact' : undefined}
         right={mobile
           ? <div className="pf-menu">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
 import { fromRecoveryLink, supabase, type Category, type Profile, type Restaurant, type Role } from './lib/supabase'
@@ -15,6 +15,7 @@ import ZbonReview from './pages/ZbonReview'
 import Kassenbuch from './pages/Kassenbuch'
 import Archive from './pages/Archive'
 import Contracts from './pages/Contracts'
+import Papers from './pages/Papers'
 import Statements from './pages/Statements'
 import Reports from './pages/Reports'
 import Plan from './pages/Plan'
@@ -22,6 +23,7 @@ import Bwa from './pages/Bwa'
 import Settings from './pages/Settings'
 import RestaurantSettings from './pages/RestaurantSettings'
 import Staff from './pages/Staff'
+import HrHub from './pages/HrHub'
 import Viva from './pages/Viva'
 import Bank, { BankCallback } from './pages/Bank'
 import EmployeePage from './pages/Employee'
@@ -37,6 +39,8 @@ import RcRecipeEditor from './congthuc/pages/RecipeEditor'
 import RcIngredients from './congthuc/pages/Ingredients'
 import RcConcepts from './congthuc/pages/Concepts'
 import Assistant from './components/Assistant'
+// Trinkgeld nur bei Bedarf laden (PDF-Bibliothek nicht im Startpaket)
+const TgApp = lazy(() => import('./trinkgeld/TgApp'))
 
 // Mở app mới (tab mới / mở lại từ màn hình chính) -> luôn về trang đầu, không quay lại trang cũ (vd. trang scan).
 // Tải lại trang trong cùng một tab thì vẫn giữ trang đang xem.
@@ -57,7 +61,7 @@ function HomeNav({ start }: { start: string }) {
   const path = useLocation().pathname
   const m = path.match(/^\/r\/([^/]+)/)
   // Hồ sơ nhân viên trên điện thoại: ẩn logo để không che nội dung (người dùng yêu cầu 26/11/2026)
-  return <BottomNav to={m ? `/r/${m[1]}` : start} hideMobile={/^\/r\/[^/]+\/hr\/[^/]+$/.test(path)} />
+  return <BottomNav to={m ? `/r/${m[1]}` : start} hideMobile={/^\/r\/[^/]+\/hr\/(?!list$)[^/]+$/.test(path)} />
 }
 
 function RestLayout({ children }: { children: React.ReactNode }) {
@@ -110,11 +114,14 @@ function Shell({ session }: { session: Session }) {
           <Route path="/r/:rid/kb" element={<RestLayout><Kassenbuch /></RestLayout>} />
           <Route path="/r/:rid/archive" element={<RestLayout><Archive /></RestLayout>} />
           <Route path="/r/:rid/contracts" element={<RestLayout><Contracts /></RestLayout>} />
+          <Route path="/r/:rid/papers" element={<RestLayout><Papers /></RestLayout>} />
+          <Route path="/r/:rid/papers/:fid" element={<RestLayout><Papers /></RestLayout>} />
           <Route path="/r/:rid/statements" element={<RestLayout><Statements /></RestLayout>} />
           <Route path="/r/:rid/reports" element={<RestLayout><Reports /></RestLayout>} />
           <Route path="/r/:rid/bwa" element={<RestLayout><Bwa /></RestLayout>} />
           <Route path="/r/:rid/plan" element={<RestLayout><Plan /></RestLayout>} />
-          <Route path="/r/:rid/hr" element={<RestLayout><Staff /></RestLayout>} />
+          <Route path="/r/:rid/hr" element={<RestLayout><HrHub /></RestLayout>} />
+          <Route path="/r/:rid/hr/list" element={<RestLayout><Staff /></RestLayout>} />
           <Route path="/r/:rid/hr/:eid" element={<RestLayout><EmployeePage /></RestLayout>} />
           <Route path="/r/:rid/inv" element={<RestLayout><Invoices key="i" /></RestLayout>} />
           <Route path="/r/:rid/inv/new" element={<RestLayout><InvoiceEditor key="in" /></RestLayout>} />
@@ -133,6 +140,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="/r/:rid/rc/:id" element={<RestLayout><RcRecipeView /></RestLayout>} />
           <Route path="/r/:rid/rc/:id/edit" element={<RestLayout><RcRecipeEditor /></RestLayout>} />
           <Route path="/r/:rid/viva" element={<RestLayout><Viva /></RestLayout>} />
+          <Route path="/r/:rid/tg/*" element={<RestLayout><Suspense fallback={<Spinner />}><TgApp /></Suspense></RestLayout>} />
           <Route path="/r/:rid/bank" element={<RestLayout><Bank /></RestLayout>} />
           <Route path="/bank-callback" element={<BankCallback />} />
           <Route path="/r/:rid/settings" element={<RestLayout><RestaurantSettings /></RestLayout>} />
