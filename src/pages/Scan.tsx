@@ -5,7 +5,7 @@ import { supabase, errMsg, type Category, type PayMethod } from '../lib/supabase
 import { canManage, useApp, useRole } from '../lib/app'
 import { useT } from '../lib/i18n'
 import { todayIso, r2 } from '../lib/format'
-import { BLUR_LIMIT, compressImage, parseEInvoice, parseInvoice, parseZbon, pdfEmbeddedXml, readText, sharpness, type ParsedInvoice } from '../lib/ocr'
+import { BLUR_LIMIT, compressImage, parseEInvoice, parseInvoice, parseZbon, pdfEmbeddedXml, readText, sharpness, unlockPdf, type ParsedInvoice } from '../lib/ocr'
 import { dupKey, findDuplicate, saveChildren, uploadFiles } from '../lib/data'
 import { splitScan, type ScanGroup } from '../lib/bulk'
 import { categorizeLines } from '../lib/categorize'
@@ -120,7 +120,10 @@ export default function Scan() {
         const sh = await sharpness(blob)
         add.push({ blob, name: f.name.replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', preview: URL.createObjectURL(blob), blurry: sh < BLUR_LIMIT, key })
       } else {
-        add.push({ blob: f, name: f.name, type: f.type || (f.name.endsWith('.xml') ? 'application/xml' : ''), preview: '', blurry: false, key })
+        const type = f.type || (f.name.endsWith('.xml') ? 'application/xml' : '')
+        let blob: Blob = f
+        if (type === 'application/pdf') try { blob = await unlockPdf(f) } catch { /* giữ file gốc */ }
+        add.push({ blob, name: f.name, type, preview: '', blurry: false, key })
       }
     }
     setPrep('')

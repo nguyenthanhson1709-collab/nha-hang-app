@@ -2,7 +2,7 @@
 import { supabase, BUCKET } from './supabase'
 import { r2 } from './format'
 import { flipNegative, repairTaxes } from './lines'
-import { shrinkImage, type ParsedInvoice, type ParsedZ } from './ocr'
+import { shrinkImage, unlockPdf, type ParsedInvoice, type ParsedZ } from './ocr'
 
 async function toB64(b: Blob): Promise<string> {
   const buf = new Uint8Array(await b.arrayBuffer())
@@ -35,6 +35,8 @@ async function mergeToPdf(files: F[]): Promise<F> {
 /** Ảnh chụp điện thoại rất nặng: thu nhỏ bản gửi AI để yêu cầu không quá lớn (ảnh lưu trữ không đổi) */
 export async function prepareForAi(files: F[]): Promise<F[]> {
   let use = files.filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf')
+  // PDF mã hoá: AI thấy trang trắng -> vẽ lại thành PDF ảnh
+  use = await Promise.all(use.map(async (f) => (f.type === 'application/pdf' ? { ...f, blob: await unlockPdf(f.blob) } : f)))
   const total = () => use.reduce((s, f) => s + f.blob.size, 0)
   const shrink = async (max: number, q: number, over: number) => {
     use = await Promise.all(use.map(async (f) => {
