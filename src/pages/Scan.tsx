@@ -8,7 +8,7 @@ import { todayIso, r2 } from '../lib/format'
 import { BLUR_LIMIT, compressImage, parseEInvoice, parseInvoice, parseZbon, pdfEmbeddedXml, readText, sharpness, type ParsedInvoice } from '../lib/ocr'
 import { dupKey, findDuplicate, saveChildren, uploadFiles } from '../lib/data'
 import { splitScan, type ScanGroup } from '../lib/bulk'
-import { guessCategory, loadMemory } from '../lib/categorize'
+import { categorizeLines } from '../lib/categorize'
 import { Top, toast, useRestaurant } from '../components/ui'
 import Scanner, { type ScannedPage } from '../components/Scanner'
 import { aiReadInvoice, aiReadZbon, lastAiError } from '../lib/ai'
@@ -74,11 +74,11 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
     const { data: ex } = await supabase.from('nh_suppliers').select('id').ilike('name', pi.supplier.replace(/[%_]/g, '')).limit(1)
     if (!ex?.length) await supabase.from('nh_suppliers').insert({ name: pi.supplier, tax_id: pi.seller_tax_id })
   }
-  const mem = await loadMemory()
+  const cids = await categorizeLines(rid, pi.lines, pi.supplier, o.categories)
   await saveChildren(doc.id,
     payment ? [{ method: payment, amount: gross }] : [],
     pi.taxes,
-    pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: guessCategory(l.name, o.categories, mem).id })),
+    pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: cids[i] })),
     false)
   return { id: doc.id, auto, supplier: pi.supplier, gross }
 }

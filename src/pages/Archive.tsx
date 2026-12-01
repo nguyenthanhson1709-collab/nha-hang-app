@@ -30,7 +30,9 @@ export default function Archive() {
   const nav = useNavigate()
   // Tháng và thư mục nằm trên đường dẫn, để quay lại từ hoá đơn vẫn đúng tháng / thư mục đang xem
   const period = /^\d{4}-\d{2}$/.test(sp.get('m') || '') ? sp.get('m')! : thisMonth()
-  const folder = sp.get('f') as Folder | null
+  // f=up: thư mục "Đã tải lên" = chứng từ tải lên trong tháng này (theo ngày tải lên, không theo ngày hoá đơn)
+  const up = sp.get('f') === 'up'
+  const folder = up ? null : sp.get('f') as Folder | null
   const url = (f: Folder | null, p: string) => `/r/${rid}/archive?${f ? `f=${f}&` : ''}m=${p}`
   const setFolder = (f: Folder | null) => nav(url(f, period))
   const setPeriod = (p: string) => nav(url(folder, p), { replace: true })
@@ -50,6 +52,19 @@ export default function Archive() {
   const [pick, setPick] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [delBusy, setDelBusy] = useState('')
+  const [ups, setUps] = useState<Doc[] | null>(null)
+  useEffect(() => {
+    if (!rid) return
+    setUps(null)
+    const { from, to } = monthRange(period)
+    // lấy rộng thêm 1 ngày mỗi bên rồi lọc theo giờ Berlin
+    const a = new Date(Date.parse(from) - 864e5).toISOString(), b = new Date(Date.parse(to) + 2 * 864e5).toISOString()
+    supabase.from('nh_documents').select(DOC_SELECT).eq('restaurant_id', rid).gte('created_at', a).lt('created_at', b).order('created_at', { ascending: false }).limit(2000)
+      .then(({ data, error }) => {
+        if (error) { toast(errMsg(error)); return }
+        setUps(((data || []) as Doc[]).filter((d) => new Date(d.created_at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }).slice(0, 7) === period))
+      })
+  }, [rid, period, tick])
   useEffect(() => { setPick(false); setSel(new Set()) }, [folder, period])
 
   useEffect(() => {
@@ -178,13 +193,35 @@ export default function Archive() {
 
   return (
     <>
-      <Top title={folder ? LABEL[folder] : t('archive')} sub={r.name} back={folder ? `/r/${rid}/archive?m=${period}` : `/r/${rid}`} />
+      <Top title={up ? t('uploadedIn') : folder ? LABEL[folder] : t('archive')} sub={r.name} back={folder || up ? `/r/${rid}/archive?m=${period}` : `/r/${rid}`} />
       <div className="page">
         {!found && (
           <>
             <MonthBar value={period} onChange={setPeriod} />
             {locked && <div className="alert warn">🔒 {t('locked')}</div>}
-            {!folder && (
+            {up && (
+              <>
+                <div className="small muted" style={{ marginBottom: 8 }}>{t('uploadedHint')}</div>
+                <div className="list">
+                  {ups === null ? <div className="it muted">…</div> : !ups.length ? <div className="it muted">{t('noData')}</div> : ups.map((d) => {
+                    const other = d.period !== period
+                    const parts = folderParts(d)
+                    return (
+                      <Link className="it" key={d.id} to={`/r/${rid}/doc/${d.id}`}>
+                        <div className="grow" style={{ minWidth: 0 }}>
+                          <div className="t">{d.supplier || '—'}</div>
+                          <div className="small muted">{dmy(d.doc_date)}{other && <> · <span className="tag warn">{lang === 'de' ? 'Beleg' : 'HĐ'} {monthLabel(d.period)}</span></>} · {parts.map((p) => LABEL[p.folder]).filter((x, i, a) => a.indexOf(x) === i).join(' + ')}{d.status === 'uploaded' && <> · <span className="tag warn">{t('uploaded')}</span></>}</div>
+                          <div className="small muted">⬆ {new Date(d.created_at).toLocaleString(lang === 'de' ? 'de-DE' : 'vi-VN', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</div>
+                        </div>
+                        <div className="right"><div className="num">{eur(Number(d.gross))}</div>{parts[0]?.method && <PayTag m={parts[0].method.split('+')[0]} />}</div>
+                      </Link>
+                    )
+                  })}
+                </div>
+                {ups && ups.length > 0 && <div className="row between small muted" style={{ marginTop: 8 }}><span>{ups.length} Belege</span><b>{eur(ups.reduce((s, d) => s + Number(d.gross), 0))}</b></div>}
+              </>
+            )}
+            {!folder && !up && (
               <div className="tiles">
                 {FOLDERS.map((f) => (
                   <button key={f} className="tile" onClick={() => setFolder(f)}>
@@ -193,6 +230,10 @@ export default function Archive() {
                     <span className="small muted">{folderFiles(f, docs, f === 'Rechnungsausgang' ? zbons : [], extra).length} Belege</span>
                   </button>
                 ))}
+                <button className="tile" onClick={() => nav(`/r/${rid}/archive?f=up&m=${period}`)}>
+                  <TileIcon name="inbox" /><span>{t('uploadedIn')}</span>
+                  <span className="small muted">{ups ? `${ups.length} Belege` : '…'}</span>
+                </button>
                 <Link className="tile" to={`/r/${rid}/statements`}>
                   <TileIcon name="bank" /><span>Kontoauszug</span>
                 </Link>
@@ -256,7 +297,7 @@ export default function Archive() {
               {pick && <input type="checkbox" checked={sel.has(d.id)} readOnly style={{ flex: 'none', alignSelf: 'center', marginRight: 8, pointerEvents: 'none' }} aria-label={d.supplier || ''} />}
               <div className="grow" style={{ minWidth: 0 }}>
                 <div className="t">{d.supplier || '—'}{folderParts(d).length > 1 && <span className="tag" style={{ marginLeft: 6 }}>⇄</span>}</div>
-                <div className="small muted">{dmy(d.doc_date)}{found && ` · ${LABEL[fo]}`}{d.status === 'uploaded' && <> · <span className="tag warn">{t('uploaded')}</span></>}{liveFlags(d).length > 0 && <> · <span className="tag err">!</span></>}{dupIds.has(d.id) && <> · <span className="tag err">⧉ {t('dupShort')}</span></>}{d.is_credit && <> · <span className="tag ok">Gutschrift</span></>}</div>
+                <div className="small muted">{dmy(d.doc_date)}{found && ` · ${LABEL[fo]}`}{d.status === 'uploaded' && <> · <span className="tag warn">{t('uploaded')}</span></>}{liveFlags(d).length > 0 && <> · <span className="tag err">!</span></>}{dupIds.has(d.id) && <> · <span className="tag err">⧉ {t('dupShort')}</span></>}{d.kind === 'purchase' && (d.nh_document_lines || []).some((l) => !l.category_id) && <> · <span className="tag err">⚠ {t('uncategorized')}</span></>}{d.is_credit && <> · <span className="tag ok">Gutschrift</span></>}</div>
               </div>
               <div className="right"><div className="num">{eur(amount)}</div>{method && <PayTag m={method.split('+')[0]} />}</div>
               {canDel && !pick && <button className="ghost small" title={t('delete')} style={{ marginLeft: 4 }} onClick={async (e) => {

@@ -6,7 +6,7 @@ import { r2 } from './format'
 import { aiReadInvoice, aiSegment, type Segment } from './ai'
 import { shrinkImage } from './ocr'
 import { dupKey, findDuplicate, saveChildren, uploadFiles } from './data'
-import { guessCategory, loadMemory } from './categorize'
+import { categorizeLines } from './categorize'
 import { autoProblems } from './autocheck'
 
 export const MAX_PAGES = 200
@@ -67,7 +67,6 @@ export async function bulkUpload(opts: {
   const n = src.getPageCount()
   if (n > MAX_PAGES) throw new Error(`> ${MAX_PAGES} Seiten`)
   const segs = n === 1 ? [{ start_page: 1, end_page: 1, supplier: null, invoice_no: null }] : await segmentAll(rid, src, n, onProgress)
-  const mem = await loadMemory()
   const res: BulkResult = { added: [], skipped: [] }
   const known = new Set<string>()
   let done = 0
@@ -98,8 +97,9 @@ export async function bulkUpload(opts: {
       const { data: ex } = await supabase.from('nh_suppliers').select('id').ilike('name', pi.supplier.replace(/[%_]/g, '')).limit(1)
       if (!ex?.length) await supabase.from('nh_suppliers').insert({ name: pi.supplier, tax_id: pi.seller_tax_id })
     }
+    const cids = await categorizeLines(rid, pi.lines, pi.supplier, categories)
     await saveChildren(doc.id, [{ method: payment, amount: gross }], pi.taxes,
-      pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: guessCategory(l.name, categories, mem).id })),
+      pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: cids[i] })),
       false)
     res.added.push({ supplier: pi.supplier, date, gross, pages, ok })
   }
