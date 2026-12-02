@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { listInvoices, setInvoiceStatus } from '../api'
 import type { Invoice, InvoiceStatus } from '../types'
+import { supabase } from '../../lib/supabase'
 import { fmtDate, fmtEur, todayIso } from '../money'
 import { InvShell, StatusBadge, useL } from '../ui'
 
@@ -27,6 +28,20 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
       await setInvoiceStatus(r.id, next)
       setRows((rs) => rs.map((x) => x.id === r.id ? { ...x, status: next, paid_at: next === 'paid' ? todayIso() : null } : x))
     } catch (e) { setErr((e as Error).message) } finally { setBusyId(null) }
+  }
+
+  const [bankBusy, setBankBusy] = useState(false)
+  const [bankMsg, setBankMsg] = useState('')
+  async function checkBank() {
+    setBankBusy(true); setErr(''); setBankMsg('')
+    try {
+      const { data, error } = await supabase.rpc('nh_inv_match_payments', { p_restaurant: rid })
+      if (error) throw error
+      const n = Number(data) || 0
+      setBankMsg(n ? L(`Đã đánh dấu ${n} hoá đơn đã thanh toán theo tiền về ngân hàng.`, `${n} Rechnung(en) per Bankeingang als bezahlt markiert.`)
+        : L('Chưa thấy tiền về khớp với hoá đơn nào đang chờ.', 'Kein passender Zahlungseingang gefunden.'))
+      if (n) setRows(await listInvoices(rid!, docType))
+    } catch (e) { setErr((e as Error).message) } finally { setBankBusy(false) }
   }
 
   useEffect(() => {
@@ -74,7 +89,12 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
           </>}
         </select>
       </div>
-      <p className="sum">{quote ? L('Đang chờ', 'Offen') : L('Chưa thanh toán', 'Offen')}: <b>{fmtEur(openSum)}</b></p>
+      <p className="sum">{quote ? L('Đang chờ', 'Offen') : L('Chưa thanh toán', 'Offen')}: <b>{fmtEur(openSum)}</b>
+        {!quote && <button className="btn" style={{ marginLeft: 12, padding: "4px 10px", fontSize: 13 }} disabled={bankBusy} onClick={checkBank}
+          title={L('Tự kiểm tra hằng ngày lúc 13:00. Khớp khi tiền về đúng số tiền và nội dung có số hoá đơn hoặc tên người chuyển giống tên khách.', 'Täglich 13:00 automatisch. Abgleich: gleicher Betrag und Rechnungsnummer im Verwendungszweck oder Kundenname als Auftraggeber.')}>
+          🏦 {bankBusy ? '…' : L('Kiểm tra ngân hàng', 'Bankabgleich')}</button>}
+      </p>
+      {bankMsg && <p className="muted" style={{ marginTop: -4 }}>{bankMsg} {L('(Tự chạy mỗi ngày 13:00)', '(Automatisch täglich 13:00)')}</p>}
       {loading ? <div className="center" style={{ minHeight: 160 }}><div className="spinner" /></div> : shown.length === 0 ? <div className="card muted">{quote ? L('Chưa có Angebot nào.', 'Noch keine Angebote.') : L('Chưa có hoá đơn nào.', 'Noch keine Rechnungen.')}</div> : (
         <div className="tcard">
           <table className="itab">
@@ -91,7 +111,7 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
                     {(r.status === 'open' || r.status === 'paid') && (
                       <label className={`paid-toggle${r.status === 'paid' ? ' on' : ''}`}>
                         <input type="checkbox" checked={r.status === 'paid'} disabled={busyId === r.id} onChange={() => togglePaid(r)} />
-                        <span>{L('Đã thanh toán', 'Bezahlt')}</span>
+                        <span>{L('Đã thanh toán', 'Bezahlt')}{r.status === 'paid' && r.paid_tx_id && <span title={L(`Khớp tự động với tiền về ngân hàng ngày ${fmtDate(r.paid_at)}`, `Automatisch per Bankeingang vom ${fmtDate(r.paid_at)}`)}> 🏦</span>}</span>
                       </label>
                     )}
                   </td>}
