@@ -2018,9 +2018,12 @@ const renderModal=guard(function(){
     <div class="actions" style="margin-top:4px">${M.id&&isOwner()?(M.delAsk?`<button class="btn danger" data-act="m-bdel-yes">${({de:"Wirklich löschen?",en:"Really delete?",vi:"Chắc chắn xoá?"})[ui.lang]}</button>`:`<button class="btn danger" data-act="m-bdel">${({de:"Löschen",en:"Delete",vi:"Xoá đơn"})[ui.lang]}</button>`):""}<span style="flex:1"></span><button class="btn" data-act="m-close">${t("cancel")}</button><button class="btn primary" data-act="m-save">${t("save")}</button></div>
   </div></div>`;
 });
+/* Owner 2026-12-02: on an existing booking with unchanged date and time, staff may change the party size freely (peak limit not enforced) */
+function sameSlot(){if(!M||!M.id)return false;const o=S.bookings.find(x=>x.id===M.id);return !!o&&o.date===M.date&&o.time===M.time}
 function peakBox(){
   if(!PAX.includes(M.status))return "";
   const pc=peakCheck(M.date,M.time,M.party,M.id);if(!pc)return "";
+  if(!pc.ok&&sameSlot())return `<div class="note-box">${esc(t("peakInfo",toHM(pc.a),toHM(pc.b),pc.used,pc.rule.max))}</div>`;
   const info=esc(t("peakInfo",toHM(pc.a),toHM(pc.b),pc.used,pc.rule.max));
   if(pc.ok)return `<div class="note-box">${info}</div>`;
   return `<div class="note-box warnbox"><b>${info}</b><br>${esc(t("peakOver",M.party-pc.left))}
@@ -2461,7 +2464,7 @@ document.addEventListener("click",e=>{
     case "m-save":{readModal();
       if(!M.name.trim()){M.err=t("required");renderModal();return}
       {const pc=PAX.includes(M.status)?peakCheck(M.date,M.time,M.party,M.id):null;
-       if(pc&&!pc.ok&&!(isOwner()&&M.override)){M.err=isOwner()?t("overrideNeeded"):t("ownerOverrideOnly");renderModal();return}}
+       if(pc&&!pc.ok&&!(isOwner()&&M.override)&&!sameSlot()){M.err=isOwner()?t("overrideNeeded"):t("ownerOverrideOnly");renderModal();return}}
       if(["cancelled","noshow"].includes(M.status))M.tables=M.status==="cancelled"?[]:M.tables;
       const k=gNoteKey(M);if(M.gnote.trim())S.guestNotes[k]=M.gnote.trim();else delete S.guestNotes[k];
       const clean=Object.assign({},M);delete clean.gnote;delete clean.err;delete clean.override;delete clean.cal;delete clean.calM;delete clean.showPlan;
