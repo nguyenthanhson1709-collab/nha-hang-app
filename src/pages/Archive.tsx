@@ -5,6 +5,7 @@ import { supabase, errMsg, type Doc, type ZBon } from '../lib/supabase'
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
+import { fillFromMemory } from '../lib/categorize'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
 import { download, folderFiles, folderPdf, scansPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
 import { PayTag, Top, toast, useRestaurant } from '../components/ui'
@@ -85,7 +86,9 @@ export default function Archive() {
     supabase.from('nh_documents').select(DOC_SELECT).eq('restaurant_id', rid).gte('created_at', a).lt('created_at', b).order('created_at', { ascending: false }).limit(2000)
       .then(({ data, error }) => {
         if (error) { toast(errMsg(error)); return }
-        setUps(((data || []) as Doc[]).filter((d) => new Date(d.created_at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }).slice(0, 7) === period))
+        const list = ((data || []) as Doc[]).filter((d) => new Date(d.created_at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }).slice(0, 7) === period)
+        setUps(list)
+        fillFromMemory(list).then((n) => { if (n) setUps([...list]) }).catch(() => {})
       })
   }, [rid, period, tick])
   useEffect(() => { setPick(false); setSel(new Set()) }, [folder, period])
@@ -93,7 +96,7 @@ export default function Archive() {
   useEffect(() => {
     if (!rid) return
     const { from, to } = monthRange(period)
-    docsInRange(rid, from, to, true).then(setDocs).catch((e) => toast(errMsg(e)))
+    docsInRange(rid, from, to, true).then(async (ds) => { setDocs(ds); if (await fillFromMemory(ds).catch(() => 0)) setDocs([...ds]) }).catch((e) => toast(errMsg(e)))
     if (m) supabase.from('nh_zbons').select('*').eq('restaurant_id', rid).eq('period', period).order('z_date').then(({ data }) => setZbons((data || []) as ZBon[]))
     lockedPeriods(rid).then((s) => setLocked(s.has(period)))
     // Chi/thu khác trong Kassenbuch có ảnh hoá đơn -> thuộc thư mục Bargeld
