@@ -83,6 +83,7 @@ export interface Invoice {
   sent_at: string | null
   sent_to: string | null
   paid_at: string | null
+  paid_tx_id?: string | null
   created_at: string
 }
 
