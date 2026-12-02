@@ -235,5 +235,12 @@ ok(!err(await save(PU, 30, false, nb)), 'Nhân viên PIN đổi số khách đơ
 ok(msg(await save(PU, 40, false, nb, ['t41'], '18:20')) === 'full', 'Nhân viên PIN dời giờ mà vượt giới hạn thì vẫn bị chặn')
 ok(msg(await save(PU, 30)) === 'full', 'Nhân viên PIN tạo đơn mới vượt giới hạn vẫn bị chặn')
 
+// 051: ảnh thực đơn cho từng đơn
+await db.exec(mig('051_nh_bk_menu_files.sql'))
+await db.exec(mig('051_nh_bk_menu_files.sql')) // chạy lại được
+const mf = await as(PU, () => q(`select nh_bk_set_menu($1, $2) f`, [nb, [`${A}/${nb}/a.jpg`, `${A}/khac/b.jpg`, `${B}/${nb}/c.jpg`]]))
+ok(!err(mf) && JSON.stringify((mf as { f: string[] }[])[0].f) === JSON.stringify([`${A}/${nb}/a.jpg`]), 'Nhân viên PIN gắn ảnh thực đơn, đường dẫn lạ bị bỏ')
+ok(err(await as(X, () => q(`select nh_bk_set_menu($1, '{}')`, [nb]))), 'Người quán khác không gắn ảnh được')
+
 console.log(fails ? `\n${fails} lỗi` : '\nTất cả đạt')
 process.exit(fails ? 1 : 0)
