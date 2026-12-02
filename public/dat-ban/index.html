@@ -950,6 +950,15 @@ html[data-season=xmas] .gp-n.on{background:linear-gradient(180deg,#ff5a4f,#c8161
 .mnu-add{display:flex;align-items:center;justify-content:center;min-width:84px;height:84px;padding:0 12px;border:2px dashed rgba(127,127,127,.5);border-radius:10px;cursor:pointer;font-weight:600;text-align:center}
 .mnu-box.over .mnu-add{border-color:currentColor;background:rgba(127,127,127,.12)}
 .mnu-ic{margin-left:6px;font-size:13px}
+.mnu-btn{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:4px 10px;border-radius:999px;border:1px solid var(--accent,#f0a020);background:transparent;color:var(--accent,#f0a020);font:inherit;font-size:13px;font-weight:700;cursor:pointer;vertical-align:middle;white-space:nowrap}
+.mnu-btn.cell{display:none}
+@media (max-width:560px){.row .mnu-btn.inl{display:none}.row .mnu-btn.cell{display:inline-flex;grid-area:m;align-self:end;justify-self:start;margin:6px 0 0 10px}
+  .row:not(.head){grid-template-areas:"t p n a a a" "t p s s s s" "t b m c k r"}}
+.mv-card{max-width:900px;width:calc(100% - 24px);max-height:calc(100vh - 40px);overflow:auto;display:flex;flex-direction:column;gap:12px}
+.mv-head{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0}
+.mv-img{display:block;width:100%;height:auto;border-radius:10px}
+.mv-pdf{width:100%;height:70vh;border:0;border-radius:10px;background:#fff}
+.mv-card a.btn{text-decoration:none;color:inherit;justify-content:center}
 </style>
 </head>
 <body>
@@ -1719,9 +1728,10 @@ function renderBook(){
     const srcEl=b.source==="online"?`<button class="srcic online" data-act="who" data-id="${b.id}" title="${esc(t("srcOnline")+(b.channel?" · "+chName(b.channel):""))}" aria-label="${esc(t("srcOnline")+(b.channel?" · "+chName(b.channel):""))}">${IC_GLOBE}${b.channel?`<i class="chb ch-${b.channel}">${chName(b.channel).slice(0,1)}</i>`:""}</button>`:`<button class="srcic staff" data-act="who" data-id="${b.id}" title="${esc(t("whoTook"))}" aria-label="${esc(t("whoTook"))}">${IC_PERSON}</button>`;
     return `<div class="row st-row-${b.status} ${b.isNew?"is-new":""} ${b.status==="seated"||b.status==="noshow"?"is-done":""}" data-act="b-open" data-id="${b.id}">
       <span class="time">${b.time}</span>
-      <span class="who"><b><span class="nm">${esc(b.name)}</span>${(b.menu||[]).length?`<span class="mnu-ic" title="${esc(PL({de:"Menü hochgeladen",en:"Menu uploaded",vi:"Đã có ảnh thực đơn"}))}">📷</span>`:""}${b.phone&&b.phone.replace(/[^0-9+]/g,"").length>=5?`<button type="button" class="calledbtn${b.called?" on":""}" data-act="called" data-id="${b.id}" aria-pressed="${!!b.called}" title="${esc(({de:b.called?"Gast erreicht":"Noch nicht erreicht",en:b.called?"Guest reached":"Not reached yet",vi:b.called?"Đã gọi được":"Chưa gọi được"})[ui.lang])}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">${b.called?`<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`:`<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>`}</svg></button><a class="callbtn" href="tel:${esc(b.phone.replace(/[^0-9+]/g,""))}" data-call="1" title="${esc(b.phone)}" aria-label="${esc(b.phone)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" fill="currentColor"/></svg></a>`:""}${b.isNew?`<span class="newtag">${t("new")}</span>`:""}</b><small>${esc(sub)}</small></span>
+      <span class="who"><b><span class="nm">${esc(b.name)}</span>${(b.menu||[]).length?`<button type="button" class="mnu-btn inl" data-act="mnu-view" data-id="${b.id}" title="${esc(PL({de:"Menü ansehen",en:"View menu",vi:"Xem thực đơn"}))}">📷 ${esc(PL({de:"Menü",en:"Menu",vi:"Thực đơn"}))}${b.menu.length>1?" ("+b.menu.length+")":""}</button>`:""}${b.phone&&b.phone.replace(/[^0-9+]/g,"").length>=5?`<button type="button" class="calledbtn${b.called?" on":""}" data-act="called" data-id="${b.id}" aria-pressed="${!!b.called}" title="${esc(({de:b.called?"Gast erreicht":"Noch nicht erreicht",en:b.called?"Guest reached":"Not reached yet",vi:b.called?"Đã gọi được":"Chưa gọi được"})[ui.lang])}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">${b.called?`<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`:`<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>`}</svg></button><a class="callbtn" href="tel:${esc(b.phone.replace(/[^0-9+]/g,""))}" data-call="1" title="${esc(b.phone)}" aria-label="${esc(b.phone)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" fill="currentColor"/></svg></a>`:""}${b.isNew?`<span class="newtag">${t("new")}</span>`:""}</b><small>${esc(sub)}</small></span>
       <span class="pax">${b.party}<span class="mob"> P.</span></span>
       ${["cancelled","rejected"].includes(b.status)?`<span class="tbx off"></span>`:`<button type="button" class="tbx${b.tables.length?"":" empty"}" data-act="tp-open" data-id="${b.id}" title="${esc(PL({de:"Tisch wählen",en:"Choose table",vi:"Chọn bàn"}))}" aria-label="${esc(PL({de:"Tisch wählen",en:"Choose table",vi:"Chọn bàn"}))}">${IC_TABLE}${b.tables.length?`<span class="tl">${tName(b.tables).split(", ").map(r=>`<span>${r.replace(/→/g,"-").split(" + ").map(esc).join(`<i class="pl"> + </i>`)}</span>`).join("")}</span>`:""}</button>`}
+      ${(b.menu||[]).length?`<button type="button" class="mnu-btn cell" data-act="mnu-view" data-id="${b.id}" title="${esc(PL({de:"Menü ansehen",en:"View menu",vi:"Xem thực đơn"}))}">📷 ${esc(PL({de:"Menü",en:"Menu",vi:"Thực đơn"}))}${b.menu.length>1?" ("+b.menu.length+")":""}</button>`:""}
       <span class="src">${srcEl}</span>
       <span class="acts">${statusControl(b.id,b.status,"st-"+b.id,`data-status-id="${b.id}"`)}</span>
     </div>`};
@@ -2028,6 +2038,15 @@ const renderModal=guard(function(){
     <div class="actions" style="margin-top:4px">${M.id&&isOwner()?(M.delAsk?`<button class="btn danger" data-act="m-bdel-yes">${({de:"Wirklich löschen?",en:"Really delete?",vi:"Chắc chắn xoá?"})[ui.lang]}</button>`:`<button class="btn danger" data-act="m-bdel">${({de:"Löschen",en:"Delete",vi:"Xoá đơn"})[ui.lang]}</button>`):""}<span style="flex:1"></span><button class="btn" data-act="m-close">${t("cancel")}</button><button class="btn primary" data-act="m-save">${t("save")}</button></div>
   </div></div>`;
 });
+/* Owner 2026-12-02: open the menu straight from the booking row, inside the page */
+let MV=null;
+async function menuView(id){const b=S.bookings.find(x=>x.id===id);if(!b||!(b.menu||[]).length)return;MV={id,name:b.name,files:b.menu.slice()};renderMV();
+  await Promise.all(MV.files.filter(p=>!MURL[p]).map(p=>sb.storage.from(MENU_B).createSignedUrl(p,3600).then(({data})=>{MURL[p]=(data&&data.signedUrl)||""})));
+  if(MV&&MV.id===id)renderMV()}
+function renderMV(){let r=document.getElementById("mv-root");if(!r){r=document.createElement("div");r.id="mv-root";document.body.appendChild(r)}
+  if(!MV){r.innerHTML="";return}
+  r.innerHTML=`<div class="overlay mv-ov" data-act="mv-close-bg"><div class="card modal mv-card" role="dialog" aria-modal="true"><div class="mv-head"><b>📷 ${esc(PL({de:"Menü",en:"Menu",vi:"Thực đơn"}))} · ${esc(MV.name)}</b><button type="button" class="btn" data-act="mv-close" aria-label="${esc(PL({de:"Schließen",en:"Close",vi:"Đóng"}))}">✕</button></div>
+  ${MV.files.map(p=>{const u=MURL[p];if(!u)return `<p class="muted">…</p>`;return /\.pdf$/i.test(p)?`<iframe class="mv-pdf" src="${esc(u)}" title="PDF"></iframe><a class="btn" href="${esc(u)}" target="_blank" rel="noopener">${esc(PL({de:"PDF in neuem Fenster öffnen",en:"Open PDF in new window",vi:"Mở PDF ở cửa sổ mới"}))}</a>`:`<img class="mv-img" src="${esc(u)}" alt="">`}).join("")}</div></div>`}
 /* Owner 2026-12-02: on an existing booking with unchanged date and time, staff may change the party size freely (peak limit not enforced) */
 /* Owner 2026-12-02: photos of the menu the guests chose, per booking; only the owner uploads/deletes, staff only view (private bucket nh-bk-menus: <rid>/<booking>/<file>) */
 const MENU_B="nh-bk-menus",MURL={};
@@ -2406,6 +2425,7 @@ document.addEventListener("click",e=>{
   if(!el)return;
   const a=el.dataset.act,v=el.dataset.v,g=ui.g;
   if(a==="m-close-bg"&&e.target!==el)return;
+  if(a==="mv-close-bg"&&e.target!==el)return;
   switch(a){
     case "view":ui.view=v;saveUi();break;
     case "lang":ui.lang=v;saveUi();break;
@@ -2487,6 +2507,8 @@ document.addEventListener("click",e=>{
     case "me-d":readModal();M.date=v;M.cal=null;renderModal();return;
     case "me-t":readModal();M.time=v;M.cal=null;renderModal();return;
     case "me-p":readModal();M.party=+v;renderModal();return;
+    case "mnu-view":menuView(el.dataset.id);return;
+    case "mv-close":case "mv-close-bg":MV=null;renderMV();return;
     case "mnu-del":{if(!M||!M.id||!isOwner())return;readModal();if(M.mnuDel!==v){M.mnuDel=v;renderModal();return}M.mnuDel=null;const id=M.id;menuSet(id,(M.menu||[]).filter(x=>x!==v)).then(okd=>{if(okd)sb.storage.from(MENU_B).remove([v]);renderModal()});return}
     case "me-plan":readModal();M.showPlan=!M.showPlan;renderModal();return;
     case "tp-clear":if(M)M.tables=[];renderModal();return;
