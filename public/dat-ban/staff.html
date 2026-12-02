@@ -2029,17 +2029,17 @@ const renderModal=guard(function(){
   </div></div>`;
 });
 /* Owner 2026-12-02: on an existing booking with unchanged date and time, staff may change the party size freely (peak limit not enforced) */
-/* Owner 2026-12-02: photos of the menu the guests chose, per booking (private bucket nh-bk-menus: <rid>/<booking>/<file>) */
+/* Owner 2026-12-02: photos of the menu the guests chose, per booking; only the owner uploads/deletes, staff only view (private bucket nh-bk-menus: <rid>/<booking>/<file>) */
 const MENU_B="nh-bk-menus",MURL={};
 function menuBox(){const fs=M.menu||[];
   fs.filter(p=>!(p in MURL)).forEach(p=>{MURL[p]="";sb.storage.from(MENU_B).createSignedUrl(p,3600).then(({data})=>{MURL[p]=(data&&data.signedUrl)||"";if(M&&M.id)renderModal()})});
   return `<div class="f full mnu-box"><span>${PL({de:"Menü dieser Reservierung",en:"Menu for this booking",vi:"Thực đơn của bàn này"})}</span>
-  <div class="mnu-grid">${fs.map(p=>{const u=MURL[p],pdf=/\.pdf$/i.test(p);return `<div class="mnu-it"><a href="${u?esc(u):"#"}" target="_blank" rel="noopener">${pdf||!u?`<span class="mnu-doc">${pdf?"PDF":"…"}</span>`:`<img src="${esc(u)}" alt="">`}</a><button type="button" class="mnu-x${M.mnuDel===p?" ask":""}" data-act="mnu-del" data-v="${esc(p)}" aria-label="${esc(PL({de:"Löschen",en:"Delete",vi:"Xoá"}))}">${M.mnuDel===p?esc(PL({de:"Löschen?",en:"Delete?",vi:"Xoá?"})):"×"}</button></div>`}).join("")}
-  <label class="mnu-add drop" id="mnu-drop">${M.menuBusy?"…":"+ "+esc(PL({de:"Foto hochladen",en:"Upload photo",vi:"Tải ảnh lên"}))}<input type="file" id="mnu-file" accept="image/*,application/pdf" multiple hidden></label></div>
-  <small class="muted drop-hint">${PL({de:"oder Foto hierher ziehen",en:"or drag a photo here",vi:"hoặc kéo thả ảnh vào đây"})}</small></div>`}
+  <div class="mnu-grid">${fs.map(p=>{const u=MURL[p],pdf=/\.pdf$/i.test(p);return `<div class="mnu-it"><a href="${u?esc(u):"#"}" target="_blank" rel="noopener">${pdf||!u?`<span class="mnu-doc">${pdf?"PDF":"…"}</span>`:`<img src="${esc(u)}" alt="">`}</a>${isOwner()?`<button type="button" class="mnu-x${M.mnuDel===p?" ask":""}" data-act="mnu-del" data-v="${esc(p)}" aria-label="${esc(PL({de:"Löschen",en:"Delete",vi:"Xoá"}))}">${M.mnuDel===p?esc(PL({de:"Löschen?",en:"Delete?",vi:"Xoá?"})):"×"}</button>`:""}</div>`}).join("")}
+  ${isOwner()?`<label class="mnu-add drop" id="mnu-drop">${M.menuBusy?"…":"+ "+esc(PL({de:"Foto hochladen",en:"Upload photo",vi:"Tải ảnh lên"}))}<input type="file" id="mnu-file" accept="image/*,application/pdf" multiple hidden></label>`:""}</div>
+  ${isOwner()?`<small class="muted drop-hint">${PL({de:"oder Foto hierher ziehen",en:"or drag a photo here",vi:"hoặc kéo thả ảnh vào đây"})}</small>`:fs.length?"":`<small class="muted">${PL({de:"Noch kein Menü hochgeladen.",en:"No menu uploaded yet.",vi:"Chưa có ảnh thực đơn."})}</small>`}</div>`}
 async function menuSet(id,list){const {data,error}=await sb.rpc("nh_bk_set_menu",{p_id:id,p_files:list});if(error){toast(t("saveErr"));return false}
   const b=S.bookings.find(x=>x.id===id);if(b)b.menu=data||[];if(M&&M.id===id)M.menu=data||[];render();return true}
-async function menuUpload(files){if(!M||!M.id)return;readModal();
+async function menuUpload(files){if(!M||!M.id||!isOwner())return;readModal();
   const all=[...(files||[])],ok=all.filter(f=>f.type.startsWith("image/")||f.type==="application/pdf");
   if(!ok.length){if(all.length)toast(PL({de:"Nur Fotos oder PDF",en:"Photos or PDF only",vi:"Chỉ nhận ảnh hoặc PDF"}));return}
   const id=M.id,add=[];M.menuBusy=true;renderModal();
@@ -2049,9 +2049,9 @@ async function menuUpload(files){if(!M||!M.id)return;readModal();
   const b=S.bookings.find(x=>x.id===id);if(add.length)await menuSet(id,[...((b&&b.menu)||[]),...add]);
   if(M&&M.id===id){M.menuBusy=false;renderModal()}}
 document.addEventListener("change",e=>{if(e.target.id==="mnu-file"){menuUpload(e.target.files);e.target.value=""}});
-document.addEventListener("dragover",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&M&&M.id){e.preventDefault();d.classList.add("over")}});
+document.addEventListener("dragover",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&M&&M.id&&isOwner()){e.preventDefault();d.classList.add("over")}});
 document.addEventListener("dragleave",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&!d.contains(e.relatedTarget))d.classList.remove("over")});
-document.addEventListener("drop",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&M&&M.id){e.preventDefault();d.classList.remove("over");menuUpload(e.dataTransfer.files)}});
+document.addEventListener("drop",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&M&&M.id&&isOwner()){e.preventDefault();d.classList.remove("over");menuUpload(e.dataTransfer.files)}});
 function sameSlot(){if(!M||!M.id)return false;const o=S.bookings.find(x=>x.id===M.id);return !!o&&o.date===M.date&&o.time===M.time}
 function peakBox(){
   if(!PAX.includes(M.status))return "";
@@ -2487,7 +2487,7 @@ document.addEventListener("click",e=>{
     case "me-d":readModal();M.date=v;M.cal=null;renderModal();return;
     case "me-t":readModal();M.time=v;M.cal=null;renderModal();return;
     case "me-p":readModal();M.party=+v;renderModal();return;
-    case "mnu-del":{if(!M||!M.id)return;readModal();if(M.mnuDel!==v){M.mnuDel=v;renderModal();return}M.mnuDel=null;const id=M.id;menuSet(id,(M.menu||[]).filter(x=>x!==v)).then(okd=>{if(okd)sb.storage.from(MENU_B).remove([v]);renderModal()});return}
+    case "mnu-del":{if(!M||!M.id||!isOwner())return;readModal();if(M.mnuDel!==v){M.mnuDel=v;renderModal();return}M.mnuDel=null;const id=M.id;menuSet(id,(M.menu||[]).filter(x=>x!==v)).then(okd=>{if(okd)sb.storage.from(MENU_B).remove([v]);renderModal()});return}
     case "me-plan":readModal();M.showPlan=!M.showPlan;renderModal();return;
     case "tp-clear":if(M)M.tables=[];renderModal();return;
     case "tp-save":{const b=M&&S.bookings.find(x=>x.id===M.id);if(b){b.tables=M.tables.slice();save();toast(PL({de:"Tisch gespeichert",en:"Table saved",vi:"Đã lưu bàn"}))}M=null;renderModal();break}

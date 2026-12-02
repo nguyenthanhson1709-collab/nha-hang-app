@@ -241,6 +241,13 @@ await db.exec(mig('051_nh_bk_menu_files.sql')) // chạy lại được
 const mf = await as(PU, () => q(`select nh_bk_set_menu($1, $2) f`, [nb, [`${A}/${nb}/a.jpg`, `${A}/khac/b.jpg`, `${B}/${nb}/c.jpg`]]))
 ok(!err(mf) && JSON.stringify((mf as { f: string[] }[])[0].f) === JSON.stringify([`${A}/${nb}/a.jpg`]), 'Nhân viên PIN gắn ảnh thực đơn, đường dẫn lạ bị bỏ')
 ok(err(await as(X, () => q(`select nh_bk_set_menu($1, '{}')`, [nb]))), 'Người quán khác không gắn ảnh được')
+await db.exec(mig('052_nh_bk_menu_owner.sql'))
+await db.exec(mig('052_nh_bk_menu_owner.sql')) // chạy lại được
+ok(err(await as(PU, () => q(`select nh_bk_set_menu($1, '{}')`, [nb]))), 'Sau 052: nhân viên PIN không sửa ảnh thực đơn được')
+const mOwn = await as(OU, () => q(`select nh_bk_set_menu($1, $2) f`, [nb, [`${A}/${nb}/z.jpg`]]))
+ok(!err(mOwn) && (mOwn as { f: string[] }[])[0].f.length === 1, 'Sau 052: PIN vai trò chủ gắn ảnh được')
+const pr = await as(PU, () => q(`select menu_files from nh_bk_bookings where id=$1`, [nb]))
+ok(!err(pr) && (pr as { menu_files: string[] }[])[0].menu_files.length === 1, 'Nhân viên PIN vẫn xem được ảnh')
 
 console.log(fails ? `\n${fails} lỗi` : '\nTất cả đạt')
 process.exit(fails ? 1 : 0)
