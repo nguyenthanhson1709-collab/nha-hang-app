@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import * as XLSX from 'xlsx'
 import { supabase, errMsg, type Category, type Doc, type ZBon } from '../lib/supabase'
-import { aiCategorize, remember } from '../lib/categorize'
+import { aiCategorize, fillFromMemory, remember } from '../lib/categorize'
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { DayBar, QuarterBar, YearBar } from '../components/PeriodBar'
 import { MonthBar } from '../components/MonthBar'
@@ -138,6 +138,7 @@ export default function Reports() {
     setDocs(null)
     ;(async () => {
       const [d, z] = await Promise.all([docsInRange(rid || null, range.from, range.to, false), zbonsInRange(rid || null, range.from, range.to)])
+      await fillFromMemory(d).catch(() => 0)
       setDocs(d.filter((x) => x.kind === 'purchase' && x.status === 'reviewed').map(grossDoc).map(signCredit)); setZs(z)
     })().catch((e) => toast(errMsg(e)))
   }, [rid, range.from, range.to])
