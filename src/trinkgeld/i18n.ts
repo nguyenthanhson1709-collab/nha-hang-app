@@ -108,6 +108,8 @@ export const ERR_VI: [RegExp, string][] = [
   [/nicht in der Zukunft/, 'Nhập ngày trả thực tế (không được ở tương lai)'],
   [/erst nach dem Festschreiben/, 'Chỉ ghi chi trả sau khi chốt sổ'],
   [/Begründung erforderlich/, 'Phải ghi lý do'],
+  [/NH_TG_BELEG/, 'Số chứng từ không được để trống'],
+  [/beleg_no/, 'Số chứng từ này đã có ở quán này, hãy chọn số khác'],
   [/bereits eine gültige Abrechnung/, 'Tháng này đã có quyết toán chính thức cho cơ sở này'],
   [/offenen Korrektur/, 'Chứng từ này đã có một bản điều chỉnh đang mở'],
   [/Auszahlungen kann nicht storniert/, 'Đã có chi trả, không huỷ được (hãy tạo chứng từ điều chỉnh)'],
