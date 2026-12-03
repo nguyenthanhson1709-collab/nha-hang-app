@@ -7,7 +7,7 @@ import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
 import { fillFromMemory } from '../lib/categorize'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
-import { download, filesPdf, folderFiles, folderPdf, scansPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
+import { download, filesPdf, folderFiles, folderPdf, scansPdf, uploadedPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
 import PdfSheet from '../components/PdfSheet'
 import { PayTag, Top, toast, useRestaurant } from '../components/ui'
 import { MonthBar } from '../components/MonthBar'
@@ -196,6 +196,18 @@ export default function Archive() {
     try { const b = await scansPdf(f, docs, zbons, setBusy, extra, f === 'Rechnungsausgang' ? zrep.map((x) => x.files || []) : []); if (b) download(b, `${safe}_${period}_${f}_Original.pdf`); else toast(t('noData')) } catch (e) { fail(e) }
     setBusy('')
   }
+  // "Đã tải lên": Lưu PDF (danh sách + nội dung đã đọc) và Lưu file gốc, theo thứ tự đang hiển thị
+  const upOrdered = () => (upGroups || []).flatMap((g) => g.list)
+  async function upPdf() {
+    setBusy('PDF…')
+    try { download(await uploadedPdf(upOrdered(), r!, period, categories, setBusy), `${safe}_${period}_Hochgeladen.pdf`) } catch (e) { fail(e) }
+    setBusy('')
+  }
+  async function upScans() {
+    setBusy('PDF…')
+    try { const b = await filesPdf(upOrdered().flatMap((d) => d.files || [])); if (b) download(b, `${safe}_${period}_Hochgeladen_Original.pdf`); else toast(t('noData')) } catch (e) { fail(e) }
+    setBusy('')
+  }
   // Tải dữ liệu lên: 1 file PDF chứa nhiều hoá đơn
   async function upload(f: Folder, file: File | undefined) {
     if (!file || (f !== 'Bargeld' && f !== 'Rechnungseingang')) return
@@ -282,6 +294,11 @@ export default function Archive() {
             {up && (
               <>
                 <div className="small muted" style={{ marginBottom: 8 }}>{t('uploadedHint')}</div>
+                {ups && ups.length > 0 && <div className="grid2" style={{ marginBottom: 8 }}>
+                  <button disabled={!!busy} onClick={upPdf}>📄 {t('exportPdf')}</button>
+                  <button disabled={!!busy} onClick={upScans}>🗂 {t('originals')}</button>
+                </div>}
+                {busy && <div className="small muted" style={{ marginBottom: 8 }}>{busy}</div>}
                 <div className="row" style={{ gap: 6, marginBottom: 8, alignItems: 'center' }}>
                   <span className="small muted">{lang === 'de' ? 'Sortieren:' : 'Sắp xếp:'}</span>
                   <div className="seg" style={{ flex: 'none' }}>
