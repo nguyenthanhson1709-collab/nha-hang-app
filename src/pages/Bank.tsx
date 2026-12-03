@@ -223,7 +223,7 @@ export default function Bank() {
       const res = await bankCall({ action: 'book_deposit', restaurant_id: rid, tx_ids: [t.id] }, de)
       toast(res.booked ? (de ? 'Ins Kassenbuch eingetragen (Geldtransit an Bank)' : 'Đã ghi vào Kassenbuch (Geldtransit an Bank)')
         : res.matched ? (de ? 'Steht schon im Kassenbuch – verknüpft' : 'Kassenbuch đã có dòng này – đã nối lại')
-        : res.locked ? (de ? 'Monat ist abgeschlossen – nicht eingetragen' : 'Tháng đã khoá sổ – không ghi')
+        : res.locked ? (de ? 'Kassenbuch gesperrt – nicht eingetragen' : 'Kassenbuch tháng này đã khoá – không ghi')
         : (de ? 'Nichts zu tun' : 'Không có gì để ghi'))
     } catch (e) { toast(errMsg(e)) }
     setBusy(''); load()

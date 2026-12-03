@@ -5,7 +5,7 @@ import { supabase, type Category, type PayMethod } from './supabase'
 import { r2 } from './format'
 import { aiReadInvoice, aiSegment, type Segment } from './ai'
 import { shrinkImage, unlockPdf } from './ocr'
-import { dupKey, findDuplicate, saveChildren, uploadFiles } from './data'
+import { dupKey, findDuplicate, isKbLocked, saveChildren, uploadFiles } from './data'
 import { categorizeLines } from './categorize'
 import { autoProblems } from './autocheck'
 
@@ -56,7 +56,7 @@ async function segmentAll(rid: string, src: PDFDocument, n: number, onProgress: 
   return all
 }
 
-export type BulkResult = { added: { supplier: string | null; date: string; gross: number; pages: string; ok: boolean }[]; skipped: { supplier: string | null; date: string; gross: number; pages: string; why: string }[] }
+export type BulkResult = { added: { supplier: string | null; date: string; gross: number; pages: string; ok: boolean; held?: boolean }[]; skipped: { supplier: string | null; date: string; gross: number; pages: string; why: string }[] }
 
 export async function bulkUpload(opts: {
   rid: string; file: File; folder: 'Bargeld' | 'Rechnungseingang'; period: string; categories: Category[]; onProgress: (s: string) => void
@@ -86,7 +86,9 @@ export async function bulkUpload(opts: {
     // Bargeld = trả tiền mặt; Rechnung = thẻ nếu hoá đơn ghi thẻ, còn lại chuyển khoản
     const payment: PayMethod = folder === 'Bargeld' ? 'cash' : pi.payment === 'card' ? 'card' : 'transfer'
     const files = await uploadFiles(rid, date, [part], ['rechnung.pdf'])
-    const ok = autoProblems(pi, payment).length === 0
+    // Tiền mặt vào tháng Kassenbuch đã khoá: để Chờ kiểm tra, mở khoá rồi duyệt
+    const held = payment === 'cash' && await isKbLocked(rid, date.slice(0, 7))
+    const ok = !held && autoProblems(pi, payment).length === 0
     const { data: doc, error } = await supabase.from('nh_documents').insert({
       restaurant_id: rid, kind: 'purchase', is_credit: !!pi.is_credit, ref_invoice_no: pi.is_credit ? pi.ref_invoice_no || null : null, status: ok ? 'reviewed' : 'uploaded', doc_date: date, period: date.slice(0, 7),
       supplier: pi.supplier, invoice_no: pi.invoice_no, seller_tax_id: pi.seller_tax_id, gross, files,
@@ -101,7 +103,7 @@ export async function bulkUpload(opts: {
     await saveChildren(doc.id, [{ method: payment, amount: gross }], pi.taxes,
       pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: cids[i] })),
       false)
-    res.added.push({ supplier: pi.supplier, date, gross, pages, ok })
+    res.added.push({ supplier: pi.supplier, date, gross, pages, ok, held })
   }
 
   // Đọc tối đa 3 hoá đơn cùng lúc

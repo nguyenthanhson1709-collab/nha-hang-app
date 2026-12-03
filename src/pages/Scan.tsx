@@ -4,9 +4,9 @@ import { dropProps } from '../lib/drop'
 import { supabase, errMsg, type Category, type PayMethod } from '../lib/supabase'
 import { canManage, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
-import { todayIso, r2 } from '../lib/format'
+import { monthLabel, todayIso, r2 } from '../lib/format'
 import { BLUR_LIMIT, compressImage, parseEInvoice, parseInvoice, parseZbon, pdfEmbeddedXml, readText, sharpness, unlockPdf, type ParsedInvoice } from '../lib/ocr'
-import { dupKey, findDuplicate, saveChildren, uploadFiles } from '../lib/data'
+import { dupKey, findDuplicate, isKbLocked, saveChildren, uploadFiles } from '../lib/data'
 import { splitScan, type ScanGroup } from '../lib/bulk'
 import { categorizeLines } from '../lib/categorize'
 import { Top, toast, useRestaurant } from '../components/ui'
@@ -37,7 +37,7 @@ async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 5) {
 async function saveInvoice(rid: string, g: ScanGroup, o: {
   kind?: 'purchase' | 'sales'; manage: boolean; pay: PayMethod | null; categories: Category[]; known?: Set<string>
   onDup?: (pi: ParsedInvoice, date: string, gross: number) => boolean; onUpload?: () => void
-}): Promise<{ id: string; auto: boolean; supplier: string | null; gross: number } | null> {
+}): Promise<{ id: string; auto: boolean; held: string | null; supplier: string | null; gross: number } | null> {
   const kind = o.kind || 'purchase'
   const files0 = g.blobs.map((blob, i) => ({ blob, type: g.types[i] }))
   const hasXml = g.types.some((x) => x.includes('xml'))
@@ -63,7 +63,9 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
   const files = await uploadFiles(rid, date, g.blobs, g.names)
   const payment = o.manage ? o.pay || pi.payment : null
   // Chủ/quản lý tải lên, AI (hoặc e-Rechnung) đọc đủ và khớp, không trùng -> duyệt luôn
-  const auto = o.manage && kind === 'purchase' && !dup && !!(parsedE || aiInv) && autoProblems({ ...pi, gross }, payment).length === 0
+  // Trả tiền mặt vào tháng Kassenbuch đã khoá: không duyệt, để Chờ kiểm tra và báo mở khoá
+  const held = payment === 'cash' && await isKbLocked(rid, date.slice(0, 7)) ? date.slice(0, 7) : null
+  const auto = !held && o.manage && kind === 'purchase' && !dup && !!(parsedE || aiInv) && autoProblems({ ...pi, gross }, payment).length === 0
   const { data: doc, error } = await supabase.from('nh_documents').insert({
     restaurant_id: rid, kind, ...(kind === 'purchase' && pi.is_credit ? { is_credit: true, ref_invoice_no: pi.ref_invoice_no || null } : {}), status: auto ? 'reviewed' : 'uploaded', doc_date: date, period: date.slice(0, 7),
     supplier: pi.supplier, invoice_no: pi.invoice_no, seller_tax_id: pi.seller_tax_id, gross, files, ocr_text: text.slice(0, 50000),
@@ -80,7 +82,7 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
     pi.taxes,
     pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: cids[i] })),
     false)
-  return { id: doc.id, auto, supplier: pi.supplier, gross }
+  return { id: doc.id, auto, held, supplier: pi.supplier, gross }
 }
 
 export default function Scan() {
@@ -178,13 +180,16 @@ export default function Scan() {
         if (groups.length > 1) {
           const known = knownKeys
           let auto = 0, open = 0, dup = 0, done = 0
+          const held = new Map<string, string>()
           setBusy(`📄 0/${groups.length}`)
           await eachParallel(groups, async (g) => {
             const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known })
             if (!res) dup++; else if (res.auto) auto++; else open++
+            if (res?.held) held.set(res.id, res.held)
             setBusy(`📄 ${++done}/${groups.length}`)
           })
           toast(`✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}`)
+          if (held.size) alert(t('kbLockedPending', { m: [...new Set(held.values())].map(monthLabel).join(', '), n: String(held.size) }))
           setPages([]); setPay(null); setBusy('')
           if (open) nav(`/r/${rid}?v=review`)
           return
@@ -197,6 +202,7 @@ export default function Scan() {
         if (lastAiError) toast(`⚠ AI: ${lastAiError}`)
         if (!res) { setBusy(''); toast(t('duplicate')); return }
         if (res.auto) { toast(`✓ ${t('autoOk')}: ${res.supplier} · ${res.gross.toFixed(2).replace('.', ',')} €`); setPages([]); setPay(null); setBusy(''); return }
+        if (res.held) alert(t('kbLockedSave', { m: monthLabel(res.held) }))
         nav(`/r/${rid}/doc/${res.id}`)
         return
       }
