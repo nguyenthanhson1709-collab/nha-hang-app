@@ -358,9 +358,10 @@ export default function Bank() {
                   {shown.map((t) => (
                     <tr key={t.id}>
                       <td style={{ whiteSpace: 'nowrap' }}>{t.booking_date ? dmy(t.booking_date) : '—'}{t.status === 'PDNG' ? <div className="small muted">{de ? 'vorgemerkt' : 'đang chờ'}</div> : null}<div><span className="tag" style={{ fontSize: '.72rem' }}>{PAY[payType(t)][de ? 1 : 0]}</span></div></td>
-                      <td style={{ minWidth: 200 }}>
+                      {/* Nội dung xuống dòng hết, không cắt và không phải kéo ngang (người dùng yêu cầu 03.12.2026) */}
+                      <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', width: '100%', minWidth: 140 }}>
                         <div><b>{t.counterparty || '—'}</b></div>
-                        {t.purpose && <div className="small muted" style={{ wordBreak: 'break-word' }}>{t.purpose}</div>}
+                        {t.purpose && <div className="small muted">{t.purpose}</div>}
                       </td>
                       <td className="num"><Money v={Number(t.amount)} sign show={showBal} onToggle={() => setShowBal(!showBal)} />
                         {isCashDeposit(t) && <div style={{ marginTop: 4 }}>{t.kb_state === 'booked' || t.kb_state === 'matched'
