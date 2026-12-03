@@ -7,8 +7,10 @@ export interface VivaDay { day: string; amount: number; tip: number; refunds: nu
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
 // Mã loại giao dịch Viva (TransactionTypeId): không phải tiền thu (pre-auth, void, payout, kiểm tra thẻ...) và hoàn tiền.
-const NOT_CHARGE = new Set([1, 4, 7, 8, 11, 18, 19, 31, 69])
-const REFUND = new Set([4, 11, 18])
+// 7 = huỷ (void/Storno) giao dịch thẻ: trừ như hoàn tiền (03.12.2026: ngày 30.11 có hoàn 80,14 € mà app chưa trừ),
+// trừ khi giao dịch gốc (ParentId) đã không được tính.
+const NOT_CHARGE = new Set([1, 4, 7, 8, 11, 13, 18, 19, 21, 24, 31, 69])
+const REFUND = new Set([4, 7, 11, 13, 18, 21, 24])
 
 // Viva trả field kiểu PascalCase (API cũ) hoặc camelCase (API mới): đọc cả hai
 function pick(o: Record<string, unknown>, ...keys: string[]): unknown {
@@ -69,6 +71,12 @@ export function aggregate(txs: Record<string, unknown>[], f: VivaFilter = {}): M
   const out = new Map<string, VivaDay>()
   const src = (f.sourceCodes || []).map((s) => s.trim()).filter(Boolean)
   const term = (f.terminalIds || []).map((s) => s.trim()).filter(Boolean)
+  // Giao dịch gốc không được tính (lỗi, đã huỷ...): bản huỷ trỏ tới nó thì không trừ nữa
+  const notCounted = new Set<string>()
+  for (const t of txs) {
+    const st = String(pick(t, 'StatusId') ?? '').toUpperCase()
+    if (!REFUND.has(Number(pick(t, 'TransactionTypeId') ?? 5)) && st !== 'F' && st !== 'R') notCounted.add(String(pick(t, 'TransactionId', 'Id') ?? ''))
+  }
   for (const t of txs) {
     const id = String(pick(t, 'TransactionId', 'Id') ?? '')
     if (id) { if (seen.has(id)) continue; seen.add(id) }
@@ -83,6 +91,8 @@ export function aggregate(txs: Record<string, unknown>[], f: VivaFilter = {}): M
     const d = out.get(day) || { day, amount: 0, tip: 0, refunds: 0, n: 0 }
     if (REFUND.has(type)) {
       if (status !== 'F') continue
+      const parent = String(pick(t, 'ParentId') ?? '')
+      if (parent && notCounted.has(parent)) continue
       d.amount = r2(d.amount - amt); d.refunds = r2(d.refunds + amt)
     } else if (!NOT_CHARGE.has(type)) {
       // F = thành công; R = đã hoàn (một phần) - bản hoàn là giao dịch riêng, nên giao dịch gốc vẫn tính
