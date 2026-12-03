@@ -134,6 +134,7 @@ textarea{resize:vertical;min-height:70px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:110px}
 .stat small{display:block;color:var(--muted);font-size:12px}
 .stat b{font-size:20px;font-family:var(--font-display);font-variant-numeric:tabular-nums}
+@media (max-width:600px){.stats{flex-wrap:nowrap;gap:8px}.stat{flex:1 1 0;min-width:0;padding:8px 10px}.stat small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 11px;font-size:13px}
 .chip[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
@@ -1718,7 +1719,8 @@ const IC_PERSON=`<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="tr
 function renderBook(){
   const day=S.bookings.filter(b=>b.date===ui.bookDate).sort((a,b)=>a.time.localeCompare(b.time));
   const act=day.filter(b=>ACTIVE.includes(b.status)||b.status==="done");
-  const stats=[[t("sBookings"),act.length],[t("sGuests"),act.reduce((s,b)=>s+b.party,0)],...(S.settings.autoConfirm?[]:[[t("sPending"),day.filter(b=>b.status==="pending").length]])];
+  const pax=l=>l.reduce((s,b)=>s+b.party,0);
+  const stats=[[t("sBookings"),act.length],[t("sGuests"),pax(act)],[PL({de:"Bis 17 Uhr",en:"Before 5 pm",vi:"Trước 17h"}),pax(act.filter(b=>b.time<"17:00"))],[PL({de:"Ab 17 Uhr",en:"From 5 pm",vi:"Từ 17h"}),pax(act.filter(b=>b.time>="17:00"))],...(S.settings.autoConfirm?[]:[[t("sPending"),day.filter(b=>b.status==="pending").length]])];
   const fl=["all",...(S.settings.autoConfirm?[]:["pending"]),...(S.bookings.some(b=>b.date===ui.bookDate&&b.status==="rejected")?["rejected"]:[]),"confirmed","seated","noshow",...(isOwner()?["cancelled"]:[])];
   if(!fl.includes(ui.filter))ui.filter="all";
   const shown=ui.filter==="all"?day.filter(b=>b.status!=="cancelled"):day.filter(b=>b.status===ui.filter);
