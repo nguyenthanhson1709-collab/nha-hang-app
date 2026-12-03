@@ -766,3 +766,5 @@ button.st-tr:hover { background: color-mix(in srgb, var(--brand) 6%, transparent
 /* Ô tích "đã kiểm tra" ở cuối dòng chứng từ */
 .it .chk { flex: none; width: 34px; height: 34px; min-height: 34px; padding: 0; margin-left: 10px; align-self: center; border-radius: 8px; border: 2px solid var(--muted); background: transparent; color: #15120F; font-size: 20px; font-weight: 800; line-height: 1; display: flex; align-items: center; justify-content: center; }
 .it .chk.on { background: var(--ok, #2e9e5b); border-color: var(--ok, #2e9e5b); }
+.sig-pad { width: 100%; height: 180px; background: #fff; border-radius: 10px; touch-action: none; display: block; cursor: crosshair; }
+.sig-img { height: 56px; max-width: 220px; object-fit: contain; background: #fff; border-radius: 8px; padding: 4px 8px; }
