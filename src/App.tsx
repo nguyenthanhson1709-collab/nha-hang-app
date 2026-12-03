@@ -39,6 +39,7 @@ import RcRecipeEditor from './congthuc/pages/RecipeEditor'
 import RcIngredients from './congthuc/pages/Ingredients'
 import RcConcepts from './congthuc/pages/Concepts'
 import Assistant from './components/Assistant'
+import SignRemote from './pages/SignRemote'
 // Trinkgeld nur bei Bedarf laden (PDF-Bibliothek nicht im Startpaket)
 const TgApp = lazy(() => import('./trinkgeld/TgApp'))
 
@@ -168,6 +169,15 @@ export default function App() {
     const { data } = supabase.auth.onAuthStateChange((e, s) => { if (e === 'PASSWORD_RECOVERY') setRecovery(true); setSession(s) })
     return () => data.subscription.unsubscribe()
   }, [])
+
+  // Link ký từ xa của nhân viên: mở không cần đăng nhập
+  const signTok = location.hash.match(/^#\/ky\/([0-9a-f-]{36})/i)?.[1]
+  if (signTok) return (
+    <LangCtx.Provider value={{ lang, setLang }}>
+      <SignRemote token={signTok} />
+      <Toaster />
+    </LangCtx.Provider>
+  )
 
   return (
     <LangCtx.Provider value={{ lang, setLang }}>

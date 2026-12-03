@@ -60,6 +60,7 @@ export async function loadSignatures(ids: (string | null)[]): Promise<Record<str
   const { data } = await supabase.from('nh_employees').select('id, signature').in('id', want).not('signature', 'is', null)
   const out: Record<string, string> = {}
   await Promise.all(((data || []) as { id: string; signature: string }[]).map(async (x) => {
+    if (x.signature.startsWith('data:')) { out[x.id] = x.signature; return }
     const r = await supabase.storage.from(HR_BUCKET).download(x.signature)
     if (r.data) out[x.id] = await toDataUrl(r.data)
   }))
