@@ -87,10 +87,35 @@ export async function aiReadInvoice(rid: string, files: { blob: Blob; type: stri
   return r
 }
 
-export async function aiReadZbon(rid: string, files: { blob: Blob; type: string }[]): Promise<ParsedZ | null> {
-  const r = await call<ParsedZ>('zbon', rid, files)
+/** Z tổng (nhiều ngày / cả tháng): không phải Z-Bon ngày, chỉ lưu vào thư mục Z-Bon, không vào Kassenbuch */
+export type ZPeriod = { from: string | null; to: string | null }
+type RawZ = ParsedZ & { report_type?: string; period_from?: string | null; period_to?: string | null }
+const isDay = (s: string | null | undefined) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
+
+export async function aiReadZbonFull(rid: string, files: { blob: Blob; type: string }[]): Promise<{ z: ParsedZ; period: ZPeriod | null } | null> {
+  const r = await call<RawZ>('zbon', rid, files)
   if (!r) return null
-  return { ...r, details: {} }
+  const { report_type, period_from, period_to, ...z } = r
+  const from = isDay(period_from) ? period_from! : null, to = isDay(period_to) ? period_to! : null
+  const multi = report_type === 'period' || (!!from && !!to && from !== to)
+  return { z: { ...z, details: {} }, period: multi ? { from, to } : null }
+}
+
+export async function aiReadZbon(rid: string, files: { blob: Blob; type: string }[]): Promise<ParsedZ | null> {
+  return (await aiReadZbonFull(rid, files))?.z ?? null
+}
+
+/** Lưu Z tổng vào thư mục Z-Bon (bảng nh_zbon_reports), không vào Kassenbuch */
+export async function saveZReport(rid: string, z: ParsedZ, period: ZPeriod, files: string[], src: string) {
+  const end = period.to || z.z_date
+  if (!end) throw new Error('Datum')
+  const { data, error } = await supabase.from('nh_zbon_reports').insert({
+    restaurant_id: rid, period: end.slice(0, 7), date_from: period.from, date_to: end, z_no: z.z_no,
+    gross7: z.gross7 || 0, gross19: z.gross19 || 0, gross0: z.gross0 || 0, total: z.total || 0,
+    cash_pos: z.cash_pos || 0, card_pos: z.card_pos || 0, tip: z.tip || 0, data: { ...z, src }, files,
+  }).select('id, period').single()
+  if (error) throw error
+  return data as { id: string; period: string }
 }
 
 export type Segment = { start_page: number; end_page: number; supplier: string | null; invoice_no: string | null }

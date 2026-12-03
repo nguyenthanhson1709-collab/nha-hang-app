@@ -119,7 +119,7 @@ export async function bulkUpload(opts: {
   return res
 }
 
-export type ZBulkResult = { added: { date: string; total: number; src: string; warn: boolean }[]; skipped: { src: string; date: string; why: string }[] }
+export type ZBulkResult = { added: { date: string; total: number; src: string; warn: boolean }[]; skipped: { src: string; date: string; why: string }[]; reports: { from: string | null; to: string; total: number; src: string }[] }
 
 /** Tải nhiều Z-Bon (ảnh hoặc PDF, PDF nhiều ngày được tách theo ngày) -> lưu thẳng vào nh_zbons để viết Kassenbuch */
 export async function bulkZbon(opts: { rid: string; files: File[]; onProgress: (s: string) => void }): Promise<ZBulkResult> {
@@ -137,14 +137,23 @@ export async function bulkZbon(opts: { rid: string; files: File[]; onProgress: (
     for (const sg of await segmentAll(rid, src, n, onProgress))
       parts.push({ blob: await subPdf(src, sg.start_page, sg.end_page), type: 'application/pdf', name: 'zbon.pdf', src: `${f.name} S. ${sg.start_page}${sg.end_page > sg.start_page ? '–' + sg.end_page : ''}` })
   }
-  const { aiReadZbon } = await import('./ai')
-  const res: ZBulkResult = { added: [], skipped: [] }
+  const { aiReadZbonFull, saveZReport } = await import('./ai')
+  const res: ZBulkResult = { added: [], skipped: [], reports: [] }
   let next = 0, done = 0
   const worker = async () => {
     while (next < parts.length) {
       const p = parts[next++]
       try {
-        const z = await aiReadZbon(rid, [{ blob: p.blob, type: p.type }])
+        const full = await aiReadZbonFull(rid, [{ blob: p.blob, type: p.type }])
+        const z = full?.z
+        // Z tổng (cả tháng / nhiều ngày): chỉ lưu vào thư mục Z-Bon, không vào Kassenbuch
+        if (z && full?.period && (full.period.to || z.z_date)) {
+          const end = (full.period.to || z.z_date)!
+          const fl = await uploadFiles(rid, end, [p.blob], [p.name])
+          await saveZReport(rid, z, full.period, fl, p.src)
+          res.reports.push({ from: full.period.from, to: end, total: Number(z.total) || 0, src: p.src })
+          continue
+        }
         if (!z || !z.z_date || !/^\d{4}-\d{2}-\d{2}$/.test(z.z_date)) { res.skipped.push({ src: p.src, date: '', why: 'AI' }); continue }
         const { data: ex } = await supabase.from('nh_zbons').select('id').eq('restaurant_id', rid).eq('z_date', z.z_date).limit(1)
         if (ex?.length) { res.skipped.push({ src: p.src, date: z.z_date, why: 'dup' }); continue }

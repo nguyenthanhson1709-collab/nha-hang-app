@@ -41,6 +41,9 @@ const ZBON = obj({
   transfer_pos: { ...num, description: "Zahlungen per Überweisung / auf Rechnung laut Kasse, 0 wenn nicht vorhanden" },
   tip: { ...num, description: "Trinkgeld gesamt, 0 wenn nicht vorhanden" },
   storno: num, storno_count: { type: "integer" },
+  report_type: { type: "string", enum: ["day", "period"], description: "day = Tagesabschluss eines Geschäftstags; period = Bericht über mehrere Tage (Monatsbericht, Z-Monat, Periodenbericht, Zeitraum von-bis)" },
+  period_from: { ...nStr, description: "Nur bei period: erster Tag des Zeitraums YYYY-MM-DD, sonst null" },
+  period_to: { ...nStr, description: "Nur bei period: letzter Tag des Zeitraums YYYY-MM-DD, sonst null" },
 });
 
 const SEGMENT = obj({
@@ -111,7 +114,8 @@ const PROMPT_Z = (map: Record<string, string>) => `Du liest einen Z-Bericht (Tag
 Extrahiere die Tageswerte nach Steuersatz (7%, 19%, 0%), Gesamtumsatz, Zahlungsarten, Trinkgeld und Stornos.
 Zuordnung der Zahlungsarten-Bezeichnungen dieser Kasse: ${JSON.stringify(map)} (cash = bar, card = Karte, transfer = Überweisung). Unbekannte Kartenarten zählen als card; Überweisung / Rechnung / auf Rechnung zählt als transfer_pos (nicht card_pos).
 Trinkgeld: der auf dem Bericht ausgewiesene Trinkgeld-Betrag (wird per Karte bezahlt).
-Prüfe: net + tax = gross je Satz; gross7 + gross19 + gross0 ≈ total. Nicht vorhandene Werte = 0.`;
+Prüfe: net + tax = gross je Satz; gross7 + gross19 + gross0 ≈ total. Nicht vorhandene Werte = 0.
+Wenn der Bericht mehrere Tage umfasst (z.B. Monatsbericht, Z-Bericht Monat, Periode/Zeitraum von-bis), setze report_type = "period", period_from/period_to auf den Zeitraum und z_date auf den letzten Tag; die Werte sind dann die Summen des Zeitraums.`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
