@@ -175,8 +175,12 @@ export function recompute(s: Settlement, lines: Line[]) {
 }
 export async function saveSettlement(s: Settlement, lines: Line[], before: Line[]) {
   const { s: ns, lines: nl } = recompute(s, lines)
-  const { id, restaurant_id, kind, ref_id, beleg_no, status, created_by, created_at, checked_by, checked_at, locked_by, locked_at, updated_by, updated_at, ...rest } = ns
-  void restaurant_id; void kind; void ref_id; void beleg_no; void status; void created_by; void created_at; void checked_by; void checked_at; void locked_by; void locked_at; void updated_by; void updated_at
+  const { id, restaurant_id, kind, ref_id, beleg_no, status, created_by, created_at, checked_by, checked_at, locked_by, locked_at, updated_by, updated_at, ...rest0 } = ns
+  // Số chứng từ sửa được khi còn là bản nháp (người dùng chốt 03.12.2026); trùng số trong cùng quán thì DB từ chối
+  const bn = (beleg_no || '').trim()
+  if (!bn) throw new Error('NH_TG_BELEG: Beleg-Nr. darf nicht leer sein')
+  const rest = status === 'entwurf' ? { ...rest0, beleg_no: bn } : rest0
+  void restaurant_id; void kind; void ref_id; void status; void created_by; void created_at; void checked_by; void checked_at; void locked_by; void locked_at; void updated_by; void updated_at
   const old = new Map(before.map((l) => [l.id, l]))
   for (const l of nl) {
     const o = old.get(l.id)

@@ -6,6 +6,10 @@ import PdfSheet from '../components/PdfSheet'
 import { dropProps } from '../lib/drop'
 import { useApp } from '../lib/app'
 import { todayIso } from '../lib/format'
+import { lastDay } from './calc'
+
+/** Ngày mặc định trên chứng từ chi tip = ngày cuối tháng quyết toán (người dùng chốt 03.12.2026), không quá hôm nay */
+const payDate = (period: string) => { const d = lastDay(period); return d < todayIso() ? d : todayIso() }
 import { useTT, useVD, useLabels, PAY_VI } from './i18n'
 import { useTg, StatusTag } from './TgApp'
 import { usePicked, Picker } from './Verteilung'
@@ -53,7 +57,7 @@ export default function Auszahlungen() {
   const lineOf = new Map(lines.map((l) => [l.id, l]))
   const nameOf = (l?: Line) => (l ? [l.first_name, l.last_name].filter(Boolean).join(' ') : '—')
   const shown = rows.filter((x) => !q || nameOf(x.l).toLowerCase().includes(q.toLowerCase()) || (x.l.personnel_no || '').includes(q))
-  const newForm = (ids: string[], amount: number): Form => ({ lines: ids, amount: amount / 100, date: todayIso(), method: 'bar', receipt: '', ref: '', by: profile.full_name || profile.email || '', remarks: '', kb: settings.kassenbuch })
+  const newForm = (ids: string[], amount: number): Form => ({ lines: ids, amount: amount / 100, date: payDate(s!.period), method: 'bar', receipt: '', ref: '', by: profile.full_name || profile.email || '', remarks: '', kb: settings.kassenbuch })
 
   async function submit() {
     if (!form) return

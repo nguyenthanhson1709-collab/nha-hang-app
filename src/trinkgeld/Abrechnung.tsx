@@ -69,7 +69,7 @@ function NewSheet({ open, onClose, onCreated }: { open: boolean; onClose: () => 
     setPre(null)
     prefill(rid, period, r.card_source || null).then((x) => {
       setPre(x)
-      setF((o) => ({ ...o, betriebsstaette: settings.betriebsstaette || r.name, period_from: `${period}-01`, period_to: lastDay(period), stichtag: lastDay(period),
+      setF((o) => ({ ...o, betriebsstaette: settings.betriebsstaette || r.name, period_from: `${period}-01`, period_to: lastDay(period), stichtag: lastDay(period), created_on: lastDay(period) < todayIso() ? lastDay(period) : todayIso(),
         terminal: (x.terminal ?? 0) / 100, z: x.z.card / 100, z_from: x.z.from || '', z_to: x.z.to || '', carry: x.carryIn / 100, pos: false }))
     }).catch((e) => toast(tgErr(e)))
   }, [open, period, rid]) // eslint-disable-line
@@ -282,6 +282,7 @@ export function AbrechnungDetail() {
       <div className="card">
         <h3 style={{ marginTop: 0 }}>{tr('Kopfdaten')}</h3>
         <div className="grid2">
+          <label className="f"><span>{tr('Beleg-Nr.')}</span><input disabled={!edit} value={s.beleg_no} onChange={(x) => set({ beleg_no: x.target.value })} /></label>
           <label className="f"><span>{tr('Betriebsstätte')}</span><input disabled={!edit} value={s.betriebsstaette} onChange={(x) => set({ betriebsstaette: x.target.value })} /></label>
           <label className="f"><span>{tr('Erstellungsdatum')}</span><input type="date" disabled={!edit} value={s.created_on} onChange={(x) => set({ created_on: x.target.value })} /></label>
           <label className="f"><span>{tr('Zeitraum von')}</span><input type="date" disabled={!edit} value={s.period_from} onChange={(x) => set({ period_from: x.target.value })} /></label>
