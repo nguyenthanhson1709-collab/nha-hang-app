@@ -35,7 +35,7 @@ const ZBON = obj({
   z_no: nStr,
   net7: num, tax7: num, gross7: num, net19: num, tax19: num, gross19: num,
   gross0: { ...num, description: "Umsatz mit 0% (z.B. Trinkgeld als 'Umsatz 0%', Gutscheine)" },
-  total: { ...num, description: "Gesamtumsatz brutto" },
+  total: { ...num, description: "Gesamtumsatz brutto: genau der gedruckte Betrag der Zeile Total/Gesamt/Summe, nie selbst berechnen" },
   cash_pos: { ...num, description: "Bar-Zahlungen laut Kasse" },
   card_pos: { ...num, description: "Karten-Zahlungen laut Kasse (alle Kartenarten zusammen, ohne Überweisung)" },
   transfer_pos: { ...num, description: "Zahlungen per Überweisung / auf Rechnung laut Kasse, 0 wenn nicht vorhanden" },
@@ -114,7 +114,7 @@ const PROMPT_Z = (map: Record<string, string>) => `Du liest einen Z-Bericht (Tag
 Extrahiere die Tageswerte nach Steuersatz (7%, 19%, 0%), Gesamtumsatz, Zahlungsarten, Trinkgeld und Stornos.
 Zuordnung der Zahlungsarten-Bezeichnungen dieser Kasse: ${JSON.stringify(map)} (cash = bar, card = Karte, transfer = Überweisung). Unbekannte Kartenarten zählen als card; Überweisung / Rechnung / auf Rechnung zählt als transfer_pos (nicht card_pos).
 Trinkgeld: der auf dem Bericht ausgewiesene Trinkgeld-Betrag (wird per Karte bezahlt).
-Prüfe: net + tax = gross je Satz; gross7 + gross19 + gross0 ≈ total. Nicht vorhandene Werte = 0.
+Prüfe: net + tax = gross je Satz; gross7 + gross19 + gross0 ≈ total. total immer exakt wie gedruckt übernehmen (Zeile "Total"/"Gesamt"), auch wenn die Prüfung nicht aufgeht; Gutscheinverkauf und eingelöste Gutscheine (0 %) gehören in gross0. Nicht vorhandene Werte = 0.
 Wenn der Bericht mehrere Tage umfasst (z.B. Monatsbericht, Z-Bericht Monat, Periode/Zeitraum von-bis), setze report_type = "period", period_from/period_to auf den Zeitraum und z_date auf den letzten Tag; die Werte sind dann die Summen des Zeitraums.`;
 
 Deno.serve(async (req) => {
