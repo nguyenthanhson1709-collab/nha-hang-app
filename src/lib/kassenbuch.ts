@@ -94,7 +94,8 @@ export function kbLines(docs: Doc[], zbons: ZBon[], moves: CashMove[], r: Restau
     const [konto0, txt0, isIn] = MV[m.type]
     // Viva Wallet có tài khoản riêng 1210 trong DATEV của Steuerberater (SKR03)
     // Trinkgeld-Auszahlung (Module Trinkgeld): Text wie erfasst, Konto lt. Einstellungen (durchlaufender Posten, keine Betriebsausgabe)
-    const tg = m.channel === 'trinkgeld'
+    // Quittung Lohn bar (nh_wage_receipts): wie Trinkgeld Text + Konto wie erfasst (Lohn- und Gehaltsverrechnung)
+    const tg = m.channel === 'trinkgeld' || m.channel === 'lohn'
     const konto = m.channel === 'viva' ? '1210' : tg ? m.konto || '' : konto0
     const txt = m.channel === 'viva' ? 'Kartenzahlung' : tg ? m.description || 'Trinkgeld-Auszahlung' : txt0
     const a = Number(m.amount)
