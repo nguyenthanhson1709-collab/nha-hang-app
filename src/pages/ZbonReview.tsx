@@ -99,7 +99,7 @@ export default function ZbonReview() {
             : <a key={u.path} href={u.url} target="_blank" rel="noreferrer"><img src={u.url} alt="" /></a>)}
         </div>
         <div>
-          {locked && <div className="alert warn">🔒 {t('locked')} ({monthLabel(period)})</div>}
+          {locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(period)} · {t('lockedHint')}</div>}
           <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0 }}>
             <div className="card">
               <div className="grid2">

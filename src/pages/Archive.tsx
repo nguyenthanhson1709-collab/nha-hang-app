@@ -27,7 +27,7 @@ export default function Archive() {
   const r = useRestaurant(rid)
   const role = useRole(rid)
   const m = canManage(role)
-  const { categories, profile, reload } = useApp()
+  const { categories, reload } = useApp()
   const [sp] = useSearchParams()
   const nav = useNavigate()
   // Tháng và thư mục nằm trên đường dẫn, để quay lại từ hoá đơn vẫn đúng tháng / thư mục đang xem
@@ -155,7 +155,8 @@ export default function Archive() {
     return out
   }, [docs, found, folder, fPay, fRate, fCat, fSup])
 
-  const canDel = !!m && !locked
+  // Kassenbuch khoá: máy chủ chặn xoá hoá đơn tiền mặt, còn lại xoá được
+  const canDel = !!m
   const ids = [...new Set(items.map((x) => x.d.id))]
   const picked = ids.filter((id) => sel.has(id))
   const dupVisible = ids.filter((id) => dupIds.has(id))
@@ -226,13 +227,6 @@ export default function Archive() {
     try { const res = await bulkZbon({ rid: rid!, files, onProgress: setBusy }); setZb(res); setTick((x) => x + 1) } catch (e) { fail(e) }
     setBusy('')
   }
-  async function lock() {
-    if (!confirm(t('lockConfirm', { m: monthLabel(period) }))) return
-    const pending = docs.filter((d) => d.status === 'uploaded').length
-    if (pending && !confirm(`${pending} × ${t('toReview')}. OK?`)) return
-    const { error } = await supabase.from('nh_periods').insert({ restaurant_id: rid, period, locked_by: profile.id })
-    if (error) toast(errMsg(error)); else { setLocked(true); reload() }
-  }
 
   // Lưu PDF / tải dữ liệu lên: trong thư mục thì nằm đầu trang (người dùng yêu cầu 01.12.2026)
   const actions = (
@@ -243,7 +237,7 @@ export default function Archive() {
                 <button disabled={!!busy} onClick={() => scans(folder)}>🗂 {t('originals')}</button>
               </> : null}
             </div>}
-            {folder && folder !== 'Rechnungsausgang' && !locked && (
+            {folder && (folder !== 'Bargeld' || !locked) && folder !== 'Rechnungsausgang' && (
               <label className={`btn primary block drop${busy ? ' disabled' : ''}`} style={{ marginTop: 8, textAlign: 'center' }} {...dropProps(async (fl) => { for (const f of Array.from(fl)) await upload(folder, f) }, !!busy)}>
                 ⬆ {t('uploadData')}<span className="drop-hint">{t('dropHint')}</span>
                 <input type="file" accept="application/pdf,.pdf" hidden disabled={!!busy} onChange={(e) => { upload(folder, e.target.files?.[0]); e.target.value = '' }} />
@@ -267,18 +261,17 @@ export default function Archive() {
                 {zb.added.length > 0 && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}/kb`}>Kassenbuch →</Link>}
               </div>
             )}
-            {folder && folder !== 'Rechnungsausgang' && !locked && !busy && !bulk && <div className="small muted" style={{ marginTop: 6 }}>{t('uploadHint', { p: String(MAX_PAGES), mb: String(MAX_MB) })}</div>}
+            {folder && (folder !== 'Bargeld' || !locked) && folder !== 'Rechnungsausgang' && !busy && !bulk && <div className="small muted" style={{ marginTop: 6 }}>{t('uploadHint', { p: String(MAX_PAGES), mb: String(MAX_MB) })}</div>}
             {bulk && (
               <div style={{ marginTop: 10 }}>
                 <div className="alert ok">✓ {t('bulkAdded', { n: String(bulk.added.length) })} ({t('autoOk')}: {bulk.added.filter((x) => x.ok).length}){bulk.skipped.length > 0 && ` · ${t('bulkSkipped', { n: String(bulk.skipped.length) })}`}</div>
                 <div className="small">
-                  {bulk.added.map((x, i) => <div key={'a' + i}>{x.ok ? '✓' : '🔎'} {x.pages}: {x.supplier || '—'} · {dmy(x.date)} · {eur(x.gross)}{!x.ok && <> · <span className="tag warn">{t('toReview')}</span></>}</div>)}
+                  {bulk.added.map((x, i) => <div key={'a' + i}>{x.ok ? '✓' : '🔎'} {x.pages}: {x.supplier || '—'} · {dmy(x.date)} · {eur(x.gross)}{!x.ok && <> · <span className="tag warn">{x.held ? `🔒 ${t('locked')}` : t('toReview')}</span></>}</div>)}
                   {bulk.skipped.map((x, i) => <div key={'s' + i} className="muted">✕ {x.pages}: {x.supplier || '—'}{x.gross ? ` · ${eur(x.gross)}` : ''} ({x.why === 'dup' ? t('dupShort') : x.why === 'AI' ? t('bulkUnread') : x.why})</div>)}
                 </div>
                 {bulk.added.some((x) => !x.ok) && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}?v=review`}>{t('toReview')} →</Link>}
               </div>
             )}
-            {!folder && profile.is_owner && !locked && <button className="danger block" onClick={lock}>🔒 {t('lockMonth')} {monthLabel(period)}</button>}
             {busy && <div className="small muted" style={{ marginTop: 8 }}>{busy}</div>}
           </div>
   )
@@ -290,7 +283,7 @@ export default function Archive() {
         {!found && (
           <>
             <MonthBar value={period} onChange={setPeriod} />
-            {locked && <div className="alert warn">🔒 {t('locked')}</div>}
+            {locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(period)} · {t('lockedHint')}</div>}
             {up && (
               <>
                 <div className="small muted" style={{ marginBottom: 8 }}>{t('uploadedHint')}</div>
@@ -370,7 +363,7 @@ export default function Archive() {
           </div>
         </details>
 
-        {m && !locked && (() => {
+        {m && (() => {
           const miss = [...new Set(items.map((x) => x.d))].filter((d) => (d.nh_document_lines || []).length > 0 && (d.nh_document_lines || []).every((l) => !l.unit))
           if (!miss.length) return null
           return <button className="block" style={{ marginBottom: 10 }} disabled={!!unitBusy} onClick={async () => {
@@ -433,7 +426,7 @@ export default function Archive() {
             }}>
               <div className="grow"><div className="t">📁 {lang === 'de' ? 'Z-Gesamtbericht' : 'Z tổng'}</div><div className="small muted">{x.date_from ? `${dmy(x.date_from)} – ` : ''}{x.date_to ? dmy(x.date_to) : ''} · {lang === 'de' ? 'nicht im Kassenbuch' : 'không vào Kassenbuch'}</div></div>
               <div className="num muted">{eur(x.total)}</div>
-              {!locked && <button className="ghost small" title={t('delete')} onClick={async (e) => {
+              {<button className="ghost small" title={t('delete')} onClick={async (e) => {
                 e.stopPropagation()
                 if (!confirm(lang === 'de' ? 'Z-Gesamtbericht löschen?' : 'Xoá Z tổng này?')) return
                 const { error } = await supabase.from('nh_zbon_reports').delete().eq('id', x.id)

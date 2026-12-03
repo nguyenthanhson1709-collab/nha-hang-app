@@ -30,7 +30,8 @@ export default function DocReview() {
 
   const [doc, setDoc] = useState<Doc | null>(null)
   const [urls, setUrls] = useState<{ path: string; url: string; pdf: boolean }[]>([])
-  const [locked, setLocked] = useState(false)
+  // Kassenbuch khoá: hoá đơn tiền mặt đã duyệt của tháng đó chỉ xem; lưu tiền mặt vào tháng khoá thì báo mở khoá
+  const [lockSet, setLockSet] = useState<Set<string>>(new Set())
   const [f, setF] = useState({ supplier: '', doc_date: '', invoice_no: '', seller_tax_id: '', note: '', gross: 0, kind: 'purchase' as 'purchase' | 'sales', is_credit: false, ref_invoice_no: '' })
   const [taxes, setTaxes] = useState<TaxRow[]>([])
   const [lines, setLines] = useState<Line[]>([])
@@ -84,13 +85,14 @@ export default function DocReview() {
         const cash = pays.find((p) => p.method === 'cash'), other = pays.find((p) => p.method !== 'cash')
         setPayMode('mixed'); setMix({ cash: Number(cash?.amount || 0), other: Number(other?.amount || 0), otherMethod: other?.method || 'card' })
       }
-      setLocked((await lockedPeriods(d.restaurant_id)).has(d.period))
+      setLockSet(await lockedPeriods(d.restaurant_id))
       setUrls(await Promise.all(d.files.map(async (p) => ({ path: p, url: await signedUrl(p), pdf: /\.pdf$/i.test(p) }))))
       const { data: s } = await supabase.from('nh_suppliers').select('name').order('name')
       setSuppliers((s || []).map((x) => x.name))
     })().catch((e) => toast(errMsg(e)))
   }, [id]) // eslint-disable-line
 
+  const locked = !!doc && doc.status === 'reviewed' && lockSet.has(doc.period) && (doc.nh_document_payments || []).some((p) => p.method === 'cash' && Number(p.amount) !== 0)
   const readOnly = !m || locked
   const taxSum = r2(taxes.reduce((s, x) => s + x.gross, 0))
   const lineSum = r2(lines.reduce((s, x) => s + x.total, 0))
@@ -125,6 +127,8 @@ export default function DocReview() {
     if (!doc) return
     if (!payMode) { toast(t('mustChoosePayment')); return }
     if (payBad) { toast(t('paymentSumMismatch')); return }
+    const np = f.doc_date.slice(0, 7)
+    if (lockSet.has(np) && payments.some((p) => p.method === 'cash' && p.amount !== 0)) { alert(t('kbLockedSave', { m: monthLabel(np) })); return }
     if (!force) {
       const dup = await findDuplicate(doc.restaurant_id, f.supplier, f.doc_date, f.gross, doc.id, f.invoice_no)
       if (dup) { setDupId(dup); return }
@@ -209,7 +213,7 @@ export default function DocReview() {
             : <a key={u.path} href={u.url} target="_blank" rel="noreferrer"><img src={u.url} alt="" style={{ marginBottom: 8 }} /></a>)}
         </div>
         <div>
-          {locked && <div className="alert warn">🔒 {t('locked')} ({monthLabel(doc.period)})</div>}
+          {locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(doc.period)} · {t('lockedHint')}</div>}
           {doc.period !== doc.doc_date.slice(0, 7) && <div className="alert warn">{t('bookedIn')} {monthLabel(doc.period)}</div>}
           {!m && <div className="alert ok">{t('staffNote')}</div>}
           <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0 }}>

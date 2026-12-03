@@ -31,7 +31,7 @@ export default function Kassenbuch() {
   const [period, setPeriod] = useState(thisMonth())
   useFollowMonth(setPeriod)
   const [rows, setRows] = useState<KbLine[] | null>(null)
-  const { categories } = useApp()
+  const { categories, profile } = useApp()
   const [counts, setCounts] = useState<CashCount[]>([])
   const [opening, setOpening] = useState(0)
   const [locked, setLocked] = useState(false)
@@ -149,6 +149,15 @@ export default function Kassenbuch() {
     if (error) { toast(errMsg(error)); return }
     setCount(null); load()
   }
+  // Khoá / mở khoá Kassenbuch tháng (chỉ chủ). Thay cho "khoá sổ tháng" cũ (người dùng yêu cầu 03.12.2026)
+  async function setKbLock(on: boolean) {
+    if (!confirm(t(on ? 'lockConfirm' : 'unlockConfirm', { m: monthLabel(period) }))) return
+    const q = on
+      ? supabase.from('nh_periods').insert({ restaurant_id: rid, period, locked_by: profile.id })
+      : supabase.from('nh_periods').delete().eq('restaurant_id', rid!).eq('period', period)
+    const { error } = await q
+    if (error) toast(errMsg(error)); else { toast(on ? '🔒' : '🔓'); load() }
+  }
   async function delMove(id: string) {
     if (!confirm(t('confirmDelete'))) return
     const { error } = await supabase.from('nh_cash_moves').delete().eq('id', id)
@@ -175,7 +184,7 @@ export default function Kassenbuch() {
       <div className="page">
         <MonthBar value={period} onChange={setPeriod} />
         {legacy ? <div className="alert warn">📄 {lang === 'de' ? 'Altes Kassenbuch (aus Excel übernommen), nur zur Ansicht. Das Kassenbuch in der App beginnt am' : 'Kassenbuch cũ (nhập từ Excel), chỉ xem. Kassenbuch trong app bắt đầu từ'} {dmy(r.opening_date!)}.</div>
-          : locked && <div className="alert warn">🔒 {t('locked')} · {t('lockedHint')}</div>}
+          : locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(period)} · {t('lockedHint')}</div>}
         {negative && <div className="alert err">{t('negativeBalance')}</div>}
         {missing.length > 0 && (
           <div className="alert warn">
@@ -188,6 +197,13 @@ export default function Kassenbuch() {
           <div className="stat"><div className="l">+ / −</div><div className="v small"><span className="kb-in">{eur(ein)}</span><br /><span className="kb-out">{eur(aus)}</span></div></div>
           <div className="stat"><div className="l">{t('cashBalance')}</div><div className="v">{eur(opening + ein - aus)}</div></div>
         </div>
+        {!legacy && profile.is_owner && rows && (
+          <div className="row wrap" style={{ marginBottom: 12 }}>
+            {locked
+              ? <button onClick={() => setKbLock(false)}>🔓 {t('unlockKb')} {monthLabel(period)}</button>
+              : <button className="danger" onClick={() => setKbLock(true)}>🔒 {t('lockMonth')} {monthLabel(period)}</button>}
+          </div>
+        )}
         {!locked && (
           <div className="row wrap" style={{ marginBottom: 12 }}>
             <button className="primary" onClick={openCount}>🧮 {t('count')}</button>
