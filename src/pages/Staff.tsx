@@ -5,7 +5,7 @@ import { supabase, errMsg } from '../lib/supabase'
 import { canManage, useRole } from '../lib/app'
 import { useLang } from '../lib/i18n'
 import { dmy } from '../lib/format'
-import { EMP_TYPES, fullName, HR_BUCKET, isActive, permitDaysLeft, PERMIT_WARN_DAYS, type EmpType, type Employee, type HrSettings } from '../lib/hr'
+import { EMP_TYPES, fullName, jobInfo, HR_BUCKET, isActive, permitDaysLeft, PERMIT_WARN_DAYS, type EmpType, type Employee, type HrSettings } from '../lib/hr'
 import { Sheet, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { LangSwitch } from '../components/LangSwitch'
 import { dropProps } from '../lib/drop'
@@ -13,7 +13,7 @@ import type { SlipResult } from '../lib/payslipImport'
 
 type Row = Employee & { id: string }
 type Filter = 'all' | 'active' | 'left'
-type Sort = 'pnr' | 'name' | 'ct' | 'date'
+type Sort = 'pnr' | 'name' | 'job' | 'ct' | 'date'
 const CT_ORDER: Record<string, number> = { vollzeit: 0, teilzeit: 1, minijob: 2, werkstudent: 3, aushilfe: 4 }
 
 const SI = {
@@ -44,6 +44,8 @@ export default function Staff() {
   const [photos, setPhotos] = useState<Record<string, string>>({})
   const [filter, setFilter] = useState<Filter>('active')
   const [ctype, setCtype] = useState<'' | EmpType>('')
+  // Lọc theo vị trí công việc ('' = tất cả, '-' = chưa ghi)
+  const [job, setJob] = useState('')
   const [sort, setSort] = useState<{ k: Sort; asc: boolean }>({ k: 'pnr', asc: false })
   const [q, setQ] = useState('')
   const [editCo, setEditCo] = useState<string | null>(null)
@@ -82,27 +84,36 @@ export default function Staff() {
   const all = useMemo(() => list || [], [list])
   const active = useMemo(() => all.filter((e) => isActive(e)), [all])
   const left = all.length - active.length
+  /** Tên vị trí theo ngôn ngữ đang chọn (lưu bằng tiếng Đức trong hồ sơ) */
+  const jobName = (v: string | null) => { if (!v) return ''; const j = jobInfo(v); return j ? (de ? j[0] : j[1]) : v }
+  const jobCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const e of all) if (isActive(e)) { const k = e.job_title || '-'; m.set(k, (m.get(k) || 0) + 1) }
+    return [...m.entries()].sort((a, b) => (a[0] === '-' ? 1 : b[0] === '-' ? -1 : b[1] - a[1] || a[0].localeCompare(b[0])))
+  }, [all])
   const pnrNum = (e: Row) => (e.personnel_no && /^\d+$/.test(e.personnel_no) ? Number(e.personnel_no) : -1)
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
     return all
       .filter((e) => (filter === 'all' ? true : filter === 'active' ? isActive(e) : !isActive(e)))
       .filter((e) => !ctype || e.employment_type === ctype)
+      .filter((e) => !job || (e.job_title || '-') === job)
       .filter((e) => !s || fullName(e).toLowerCase().includes(s) || `${e.first_name} ${e.last_name}`.toLowerCase().includes(s) || (e.personnel_no || '').includes(s))
       .sort((a, b) => {
         const dk = (e: Row) => (filter === 'left' ? e.exit_date : e.entry_date) || ''
         const c = sort.k === 'pnr' ? pnrNum(a) - pnrNum(b)
           : sort.k === 'date' ? dk(a).localeCompare(dk(b))
+          : sort.k === 'job' ? (jobName(a.job_title) || '\uffff').localeCompare(jobName(b.job_title) || '\uffff', 'de') || pnrNum(b) - pnrNum(a)
           : sort.k === 'ct' ? (CT_ORDER[a.employment_type || ''] ?? 9) - (CT_ORDER[b.employment_type || ''] ?? 9) || pnrNum(b) - pnrNum(a)
           : fullName(a).localeCompare(fullName(b), 'de')
         return sort.asc ? c : -c
       })
-  }, [all, filter, ctype, sort, q])
+  }, [all, filter, ctype, job, sort, q, de])
   const sortHead = (k: Sort, label: string) => {
     const on = sort.k === k
     return (
       <span role="columnheader" aria-sort={on ? (sort.asc ? 'ascending' : 'descending') : 'none'}>
-        <button type="button" className={`st-sort${on ? ' on' : ''}`} onClick={() => setSort(on ? { k, asc: !sort.asc } : { k, asc: k === 'name' || k === 'ct' })}>
+        <button type="button" className={`st-sort${on ? ' on' : ''}`} onClick={() => setSort(on ? { k, asc: !sort.asc } : { k, asc: k === 'name' || k === 'ct' || k === 'job' })}>
           {label}<svg className="st-arr" viewBox="0 0 10 14" aria-hidden>{(!on || sort.asc) && <path d="M5 1 9 6H1z" />}{(!on || !sort.asc) && <path d="M5 13 1 8h8z" />}</svg>
         </button>
       </span>
@@ -155,6 +166,17 @@ export default function Staff() {
           ))}
         </div>
 
+        {list && jobCounts.length > 0 && (
+          <div className="st-jobs" role="group" aria-label={T('Số người theo vị trí', 'Mitarbeiter nach Tätigkeit')}>
+            {jobCounts.map(([k, n]) => (
+              <button key={k} className={`st-job${filter === 'active' && job === k ? ' on' : ''}${k === '-' ? ' none' : ''}`} onClick={() => { const on = filter === 'active' && job === k; setFilter('active'); setJob(on ? '' : k) }}
+                title={T('Nhân viên đang làm theo vị trí', 'Aktive Mitarbeiter nach Tätigkeit')}>
+                <span>{k === '-' ? T('Chưa ghi vị trí', 'Ohne Tätigkeit') : jobName(k)}</span><b>{n}</b>
+              </button>
+            ))}
+          </div>
+        )}
+
         {expiring.length > 0 && (
           <div className="alert warn" style={{ margin: 0 }}>
             {T('Giấy phép cư trú sắp hết hạn:', 'Aufenthaltstitel läuft bald ab:')}{' '}
@@ -179,6 +201,7 @@ export default function Staff() {
             <div className="st-tr st-th" role="row">
               {sortHead('pnr', T('Mã NV', 'Pers.-Nr.'))}
               {sortHead('name', T('Họ và tên', 'Name'))}
+              {sortHead('job', T('Vị trí', 'Tätigkeit'))}
               {sortHead('ct', T('Hợp đồng', 'Beschäftigung'))}
               {sortHead('date', filter === 'left' ? T('Ngày nghỉ', 'Austritt') : T('Ngày vào làm', 'Eintritt'))}
               <span />
@@ -201,9 +224,11 @@ export default function Staff() {
                         <span className="st-pnr">{e.personnel_no || '—'}</span>
                         <span className={`ct ct-${ct || 'none'}`}>{ct ? EMP_TYPES[ct][li] : T('Chưa rõ hợp đồng', 'Ohne Angabe')}</span>
                         <span className="st-md">{date ? dmy(date) : ''}</span>
+                        {e.job_title && <span className="st-mj">{jobName(e.job_title)}</span>}
                       </span>
                     </span>
                   </span>
+                  <span className={`st-job-c${e.job_title ? '' : ' muted'}`}>{jobName(e.job_title) || '—'}</span>
                   <span className={`st-ct ct ct-${ct || 'none'}`}>{ct ? EMP_TYPES[ct][li] : '—'}</span>
                   <span className="st-date">{date ? dmy(date) : '—'}</span>
                   <span className="st-chev"><SIcon k="chev" /></span>
