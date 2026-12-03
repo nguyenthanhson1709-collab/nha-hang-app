@@ -75,7 +75,7 @@ export function aggregate(txs: Record<string, unknown>[], f: VivaFilter = {}): M
   const notCounted = new Set<string>()
   for (const t of txs) {
     const st = String(pick(t, 'StatusId') ?? '').toUpperCase()
-    if (!REFUND.has(Number(pick(t, 'TransactionTypeId') ?? 5)) && st !== 'F' && st !== 'R') notCounted.add(String(pick(t, 'TransactionId', 'Id') ?? ''))
+    if (!REFUND.has(Number(pick(t, 'TransactionTypeId') ?? 5)) && num(pick(t, 'Amount')) >= 0 && st !== 'F' && st !== 'R') notCounted.add(String(pick(t, 'TransactionId', 'Id') ?? ''))
   }
   for (const t of txs) {
     const id = String(pick(t, 'TransactionId', 'Id') ?? '')
@@ -87,9 +87,12 @@ export function aggregate(txs: Record<string, unknown>[], f: VivaFilter = {}): M
     const ts = parseInsDate(String(pick(t, 'InsDate', 'Created', 'Date') ?? ''))
     if (ts == null) continue
     const day = businessDay(ts, f.cutoffHour ?? 4)
-    const amt = Math.abs(num(pick(t, 'Amount')))
+    const raw = num(pick(t, 'Amount'))
+    const amt = Math.abs(raw)
     const d = out.get(day) || { day, amount: 0, tip: 0, refunds: 0, n: 0 }
-    if (REFUND.has(type)) {
+    // API /api/transactions của Viva không có TransactionTypeId: bản huỷ/hoàn là số tiền ÂM, ParentId = giao dịch gốc.
+    // Huỷ ngay (void): gốc thành StatusId X (không tính) -> bản âm cũng bỏ qua, như app Viva (kiểm tra 03.12.2026 ngày 04/13/30.11).
+    if (REFUND.has(type) || raw < 0) {
       if (status !== 'F') continue
       const parent = String(pick(t, 'ParentId') ?? '')
       if (parent && notCounted.has(parent)) continue
