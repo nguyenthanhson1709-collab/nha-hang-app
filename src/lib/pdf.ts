@@ -169,6 +169,24 @@ export async function folderPdf(folder: Folder, docs: Doc[], zbons: ZBon[], r: R
   return pdf.output('blob')
 }
 
+/** Mục "Đã tải lên": danh sách mọi chứng từ tải lên trong tháng (cả hoá đơn tháng khác) + từng chứng từ, theo thứ tự đang hiển thị */
+export async function uploadedPdf(docs: Doc[], r: Restaurant, period: string, cats: Category[], onProgress?: (s: string) => void): Promise<Blob> {
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
+  const y = header(pdf, `Hochgeladen ${monthLabel(period)}`, r, 'Alle in diesem Monat hochgeladenen Belege')
+  const up = (d: Doc) => new Date(d.created_at).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  table(pdf, y, [{ h: 'Nr.', w: 10 }, { h: 'Hochgel.', w: 24 }, { h: 'Belegdatum', w: 20 }, { h: 'Lieferant / Text', w: 66 }, { h: 'Beleg-Monat', w: 22 }, { h: 'Betrag', w: 40, right: true }],
+    docs.map((d, i) => [String(i + 1), up(d), dmy(d.doc_date), (d.supplier || '—') + (d.invoice_no ? ` Nr. ${d.invoice_no}` : ''), d.period === period ? '' : monthLabel(d.period), eur(d.gross)]),
+    ['', '', '', 'Summe', '', eur(docs.reduce((s, d) => s + Number(d.gross), 0))])
+  let n = 0
+  for (const d of docs) {
+    n++; onProgress?.(`PDF ${n}/${docs.length}`)
+    pdf.addPage()
+    summaryPage(pdf, d, r, cats, header(pdf, `Beleg ${n}`, r, `${d.supplier || ''} · ${dmy(d.doc_date)} · ${eur(d.gross)}`))
+  }
+  footerPages(pdf)
+  return pdf.output('blob')
+}
+
 /** Chứng từ của một thư mục trong tháng, theo ngày: tên + danh sách file gốc */
 export type ExtraBeleg = { date: string; name: string; files: string[] }
 export function folderFiles(folder: Folder, docs: Doc[], zbons: ZBon[], extra: ExtraBeleg[] = []): ExtraBeleg[] {
