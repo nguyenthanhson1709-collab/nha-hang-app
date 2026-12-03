@@ -102,12 +102,14 @@ export async function userNames(): Promise<Record<string, string>> {
   return out
 }
 
+const useVivaZ = (cardSource: string | null, viva: number) => cardSource === 'viva' && viva > 0
+
 /** Daten für eine neue Abrechnung: Z-Berichte, Viva-Terminal, Übertrag, Mitarbeiter mit Stunden */
 export async function prefill(rid: string, period: string, cardSource: string | null) {
   const from = `${period}-01`, to = lastDay(period)
   const [zq, vq, prev, eq, sq, aq] = await Promise.all([
     supabase.from('nh_zbons').select('z_date, z_no, total, cash_revenue, tip, tip_card').eq('restaurant_id', rid).gte('z_date', from).lte('z_date', to).order('z_date'),
-    supabase.from('nh_cash_moves').select('amount').eq('restaurant_id', rid).eq('channel', 'viva').gte('move_date', from).lte('move_date', to),
+    supabase.from('nh_cash_moves').select('amount, move_date').eq('restaurant_id', rid).eq('channel', 'viva').gte('move_date', from).lte('move_date', to),
     supabase.from('nh_tg_settlements').select('period, rest_cents, status, kind').eq('restaurant_id', rid).lt('period', period).in('status', ['festgeschrieben', 'teilweise', 'ausgezahlt']).neq('kind', 'storno').order('period', { ascending: false }).order('created_at', { ascending: false }).limit(1),
     supabase.from('nh_employees').select('*').eq('restaurant_id', rid),
     supabase.from('nh_shifts').select('id, employee_id, shift_date, start_time, end_time, break_min, note').eq('restaurant_id', rid).gte('shift_date', from).lte('shift_date', to),
@@ -119,7 +121,12 @@ export async function prefill(rid: string, period: string, cardSource: string | 
   const nos = zb.map((z) => z.z_no).filter(Boolean) as string[]
   const sortNo = (a: string, b: string) => (Number(a) && Number(b) ? Number(a) - Number(b) : a.localeCompare(b))
   nos.sort(sortNo)
-  const viva = ((check(vq) || []) as { amount: number }[]).reduce((s, m) => s + toCents(Number(m.amount)), 0)
+  const vm = (check(vq) || []) as { amount: number; move_date: string }[]
+  const viva = vm.reduce((s, m) => s + toCents(Number(m.amount)), 0)
+  // Quán theo Viva: tính y như dòng "Trinkgeld von Viva Wallet" trong Kassenbuch = Σ Viva − Σ Kreditzahlung
+  // của những ngày có Viva (ngày Z-Bon chưa nhập Viva thì không trừ)
+  const vDays = new Set(vm.map((m) => m.move_date))
+  const zCardViva = zb.filter((z) => Number(z.total) && vDays.has(z.z_date)).reduce((s, z) => s + Math.max(0, toCents(Number(z.total) - Number(z.cash_revenue))), 0)
   const p0 = ((check(prev) || []) as { period: string; rest_cents: number }[])[0]
   const emps = (check(eq) || []) as (Employee & { id: string })[]
   const mins = monthMinutes((check(sq) || []) as Shift[], (check(aq) || []) as Absence[], period)
@@ -136,9 +143,10 @@ export async function prefill(rid: string, period: string, cardSource: string | 
       skipped: m?.skipped || 0,
     }
   })
-  const useViva = cardSource === 'viva' && viva > 0
+  const useViva = useVivaZ(cardSource, viva)
   return {
-    z: { count: zb.length, card: zCard, posTip, from: nos[0] || null, to: nos[nos.length - 1] || null },
+    vivaTip: useViva ? viva - zCardViva : null,
+    z: { count: zb.length, card: useVivaZ(cardSource, viva) ? zCardViva : zCard, posTip, from: nos[0] || null, to: nos[nos.length - 1] || null },
     terminal: useViva ? viva : null, terminalSource: useViva ? 'Viva Wallet (im Kassenbuch erfasst)' : null,
     carryIn: p0 ? Number(p0.rest_cents) : 0, carryFrom: p0?.period || null, lines,
   }
