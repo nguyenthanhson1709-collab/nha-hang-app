@@ -8,7 +8,7 @@ import { dmy, eur, parseNum, todayIso } from '../lib/format'
 import { dropProps } from '../lib/drop'
 import { download } from '../lib/pdf'
 import {
-  DOC_KINDS, EMP_TYPES, guessKind, JOBS, jobInfo, NATIONS, PERMITS, permitInfo, emptyEmployee, fullName, hrSignedUrl, HR_BUCKET, isActive, openHrFile, permitDaysLeft, PERMIT_WARN_DAYS, POSITIONS,
+  DOC_KINDS, EMP_TYPES, guessKind, JOBS, jobInfo, NATIONS, PERMITS, permitInfo, emptyEmployee, fullName, hrSignedUrl, HR_BUCKET, isActive, isDataUrl, signLink, SIGN_LINK_DAYS, storagePaths, openHrFile, permitDaysLeft, PERMIT_WARN_DAYS, POSITIONS,
   uploadHrFile, validIban, validTaxId, type DocKind, type EmpContract, type EmpDoc, type EmpType, type Employee, type HrSettings,
 } from '../lib/hr'
 import { personalbogenPdf } from '../lib/hrPdf'
@@ -281,7 +281,7 @@ export default function EmployeePage() {
       const at = new Date().toISOString()
       const { error } = await supabase.from('nh_employees').update({ signature: path, signature_at: at }).eq('id', eid!)
       if (error) throw error
-      if (old) await supabase.storage.from(HR_BUCKET).remove([old])
+      if (old && !isDataUrl(old)) await supabase.storage.from(HR_BUCKET).remove([old])
       set({ signature: path, signature_at: at }); setSigPad(false)
       toast(T('Đã lưu chữ ký', 'Unterschrift gespeichert'))
     } catch (x) { toast(errMsg(x)) }
@@ -291,9 +291,27 @@ export default function EmployeePage() {
     if (!e?.signature || !confirm(T('Xoá chữ ký của nhân viên này?', 'Unterschrift dieses Mitarbeiters löschen?'))) return
     const { error } = await supabase.from('nh_employees').update({ signature: null, signature_at: null }).eq('id', eid!)
     if (error) { toast(errMsg(error)); return }
-    await supabase.storage.from(HR_BUCKET).remove([e.signature])
+    if (!isDataUrl(e.signature)) await supabase.storage.from(HR_BUCKET).remove([e.signature])
     set({ signature: null, signature_at: null })
   }
+  // Link ký từ xa: mỗi nhân viên một link riêng, mở không cần đăng nhập, ký xong link tự hết hiệu lực
+  const linkOk = !!e?.sign_token && !!e?.sign_token_at && Date.now() - new Date(e.sign_token_at).getTime() < SIGN_LINK_DAYS * 864e5
+  async function makeSignLink() {
+    if (isNew) return
+    const token = crypto.randomUUID(), at = new Date().toISOString()
+    const { error } = await supabase.from('nh_employees').update({ sign_token: token, sign_token_at: at }).eq('id', eid!)
+    if (error) { toast(errMsg(error)); return }
+    set({ sign_token: token, sign_token_at: at })
+  }
+  async function stopSignLink() {
+    const { error } = await supabase.from('nh_employees').update({ sign_token: null, sign_token_at: null }).eq('id', eid!)
+    if (error) { toast(errMsg(error)); return }
+    set({ sign_token: null, sign_token_at: null })
+  }
+  async function copySignLink() {
+    try { await navigator.clipboard.writeText(signLink(e!.sign_token!)); toast(T('Đã chép link', 'Link kopiert')) } catch { prompt('Link', signLink(e!.sign_token!)) }
+  }
+  const signMsg = () => `${T('Chào', 'Hallo')} ${e!.first_name || fullName(e!)}, ${T('bạn hãy mở link này và ký tên (một lần):', 'bitte öffne diesen Link und unterschreibe (einmalig):')} ${signLink(e!.sign_token!)}`
 
   async function uploadPhoto(f: File | undefined) {
     if (!f || isNew) return
@@ -345,7 +363,7 @@ export default function EmployeePage() {
   }
   async function delEmployee() {
     if (!confirm(T(`Xoá hẳn hồ sơ ${fullName(e!)} cùng toàn bộ giấy tờ, hợp đồng, ca làm? Nếu nhân viên chỉ nghỉ việc, hãy dùng "Nghỉ việc" để giữ hồ sơ.`, `Akte ${fullName(e!)} mit allen Dokumenten, Verträgen und Schichten endgültig löschen? Bei Austritt besser „Austritt" verwenden.`))) return
-    const paths = [...docs.map((d) => d.path), ...contracts.flatMap((c) => c.files), ...(e!.photo ? [e!.photo] : []), ...(e!.signature ? [e!.signature] : [])]
+    const paths = storagePaths([...docs.map((d) => d.path), ...contracts.flatMap((c) => c.files), e!.photo, e!.signature])
     const { error } = await supabase.from('nh_employees').delete().eq('id', eid!)
     if (error) { toast(errMsg(error)); return }
     if (paths.length) await supabase.storage.from(HR_BUCKET).remove(paths)
@@ -874,7 +892,21 @@ export default function EmployeePage() {
         </label>
         <button className="btn" onClick={() => setSigPad(true)}>✍ {T('Ký trên màn hình', 'Am Bildschirm unterschreiben')}</button>
         {sigUrl && <button className="btn ghost" onClick={removeSignature}>{T('Xoá', 'Löschen')}</button>}
+        {!linkOk && <button className="btn" onClick={makeSignLink}>🔗 {T('Gửi link ký từ xa', 'Link zum Unterschreiben senden')}</button>}
       </div>
+      {linkOk && (
+        <div className="card" style={{ marginTop: 10, padding: 10 }}>
+          <div className="small muted" style={{ marginBottom: 6 }}>{T(`Link ký riêng cho ${fullName(e!)}. Nhân viên mở trên điện thoại, không cần đăng nhập. Ký xong link tự hết hiệu lực; link hết hạn sau ${SIGN_LINK_DAYS} ngày.`, `Persönlicher Link für ${fullName(e!)}. Öffnen ohne Anmeldung, nach dem Unterschreiben ungültig, läuft nach ${SIGN_LINK_DAYS} Tagen ab.`)}</div>
+          <input readOnly value={signLink(e!.sign_token!)} onFocus={(ev) => ev.target.select()} style={{ width: '100%', marginBottom: 8 }} />
+          <div className="row wrap" style={{ gap: 8 }}>
+            <button className="primary" onClick={copySignLink}>{T('Chép link', 'Link kopieren')}</button>
+            <a className="btn" href={`https://wa.me/${(e!.phone || '').replace(/[^\d]/g, '').replace(/^0/, '49')}?text=${encodeURIComponent(signMsg())}`} target="_blank" rel="noreferrer">WhatsApp</a>
+            {e!.email && <a className="btn" href={`mailto:${e!.email}?subject=${encodeURIComponent(T('Chữ ký điện tử', 'Elektronische Unterschrift'))}&body=${encodeURIComponent(signMsg())}`}>E-Mail</a>}
+            {'share' in navigator && <button onClick={() => navigator.share({ text: signMsg() }).catch(() => {})}>{T('Chia sẻ', 'Teilen')}</button>}
+            <button className="ghost" onClick={stopSignLink}>{T('Huỷ link', 'Link löschen')}</button>
+          </div>
+        </div>
+      )}
       <p className="small muted" style={{ marginBottom: 0 }}>{T('Chữ ký được chèn vào cột Unterschrift của bảng Trinkgeld và phiếu chi, chỉ ở những dòng đã ghi nhận chi trả.', 'Die Unterschrift wird in der Trinkgeld-Abrechnung und im Auszahlungsbeleg eingefügt, nur bei erfassten Auszahlungen.')}</p>
     </Group>
   )

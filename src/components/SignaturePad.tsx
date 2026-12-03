@@ -1,7 +1,7 @@
 // Ký tên trên màn hình (chuột, ngón tay, bút iPad). Kết quả: PNG nền trong suốt, nét mực xanh đen.
 import { useEffect, useRef, useState } from 'react'
 
-export function SignaturePad({ onSave, onCancel, vi, busy }: { onSave: (png: Blob) => void; onCancel: () => void; vi: boolean; busy?: boolean }) {
+export function SignaturePad({ onSave, onCancel, vi, busy }: { onSave: (png: Blob) => void; onCancel?: () => void; vi: boolean; busy?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)
   const last = useRef<[number, number] | null>(null)
@@ -38,7 +38,7 @@ export function SignaturePad({ onSave, onCancel, vi, busy }: { onSave: (png: Blo
       <canvas ref={ref} className="sig-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={up} />
       <p className="small muted" style={{ margin: '4px 0 10px' }}>{vi ? 'Ký bằng chuột, ngón tay hoặc bút vào ô trắng.' : 'Mit Maus, Finger oder Stift im weißen Feld unterschreiben.'}</p>
       <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
-        <button className="ghost" onClick={onCancel}>{vi ? 'Huỷ' : 'Abbrechen'}</button>
+        {onCancel && <button className="ghost" onClick={onCancel}>{vi ? 'Huỷ' : 'Abbrechen'}</button>}
         <button onClick={clear} disabled={empty}>{vi ? 'Xoá nét' : 'Löschen'}</button>
         <button className="primary" onClick={save} disabled={empty || busy}>{vi ? 'Lưu chữ ký' : 'Unterschrift speichern'}</button>
       </div>
