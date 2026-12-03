@@ -179,9 +179,10 @@ export function folderFiles(folder: Folder, docs: Doc[], zbons: ZBon[], extra: E
 }
 
 /** PDF chỉ gồm các bản scan (mỗi trang một ảnh), không có trang tổng hợp */
-export async function scansPdf(folder: Folder, docs: Doc[], zbons: ZBon[], onProgress?: (s: string) => void, extra: ExtraBeleg[] = []): Promise<Blob | null> {
+export async function scansPdf(folder: Folder, docs: Doc[], zbons: ZBon[], onProgress?: (s: string) => void, extra: ExtraBeleg[] = [], tail: string[][] = []): Promise<Blob | null> {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
-  const items = folderFiles(folder, docs, zbons, extra)
+  // tail: file gốc thêm ở cuối (vd. Z tổng tháng, chỉ lưu, không vào Kassenbuch)
+  const items = [...folderFiles(folder, docs, zbons, extra), ...tail.map((files) => ({ files }))]
   let first = true, n = 0
   for (const it of items) {
     n++; onProgress?.(`${folder} ${n}/${items.length}`)

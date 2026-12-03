@@ -193,7 +193,7 @@ export default function Archive() {
   // Tải file gốc: PDF gồm các bản scan
   async function scans(f: Folder) {
     setBusy('PDF…')
-    try { const b = await scansPdf(f, docs, zbons, setBusy, extra); if (b) download(b, `${safe}_${period}_${f}_Original.pdf`); else toast(t('noData')) } catch (e) { fail(e) }
+    try { const b = await scansPdf(f, docs, zbons, setBusy, extra, f === 'Rechnungsausgang' ? zrep.map((x) => x.files || []) : []); if (b) download(b, `${safe}_${period}_${f}_Original.pdf`); else toast(t('noData')) } catch (e) { fail(e) }
     setBusy('')
   }
   // Tải dữ liệu lên: 1 file PDF chứa nhiều hoá đơn
