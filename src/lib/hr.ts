@@ -11,7 +11,7 @@ export type DocKind = 'passport' | 'residence' | 'work_permit' | 'id_card' | 'co
 export interface Employee {
   id?: string; restaurant_id?: string
   last_name: string; first_name: string; address: string | null; birth_date: string | null; birth_place: string | null; nationality: string | null
-  phone: string | null; email: string | null; photo: string | null
+  phone: string | null; email: string | null; photo: string | null; signature?: string | null; signature_at?: string | null
   residence_permit: string | null; residence_permit_until: string | null; work_permitted: boolean | null
   company: string | null; entry_date: string | null; exit_date: string | null; exit_reason: string | null
   job_title: string | null; position: Position | null; employment_type: EmpType | null

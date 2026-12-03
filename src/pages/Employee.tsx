@@ -19,6 +19,7 @@ import { baseSalary, empTypeOf, hourlyOf, splitName } from '../lib/payslip'
 import { DateField } from '../components/PeriodBar'
 import { ComboInput, Money, Sheet, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import PdfSheet from '../components/PdfSheet'
+import { SignaturePad } from '../components/SignaturePad'
 import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
@@ -161,6 +162,10 @@ export default function EmployeePage() {
     autoRef.current(slip, tb)
   }, [sp, docsReady, e]) // eslint-disable-line
   useEffect(() => { if (e?.photo) hrSignedUrl(e.photo).then(setPhotoUrl); else setPhotoUrl('') }, [e?.photo])
+  const [sigUrl, setSigUrl] = useState('')
+  const [sigPad, setSigPad] = useState(false)
+  const [sigBusy, setSigBusy] = useState(false)
+  useEffect(() => { if (e?.signature) hrSignedUrl(e.signature).then(setSigUrl); else setSigUrl('') }, [e?.signature])
 
   if (!r || !canManage(role)) return null
   if (!e) return <><Top title={T('Nhân viên', 'Mitarbeiter')} back={`/r/${rid}/hr/list`} /><Spinner /></>
@@ -261,6 +266,35 @@ export default function EmployeePage() {
     const f = Array.from(fl).find((x) => x.type.startsWith('image/'))
     if (f) uploadPhoto(f); else toast(T('Chỉ nhận file ảnh', 'Nur Bilddateien'))
   })
+  // Chữ ký điện tử: một ảnh mỗi người (tải ảnh lên hoặc ký trên màn hình), dùng cho chứng từ Trinkgeld
+  const dropSig = dropProps((fl) => {
+    const f = Array.from(fl).find((x) => x.type.startsWith('image/'))
+    if (f) saveSignature(f, f.name); else toast(T('Chỉ nhận file ảnh (PNG, JPG)', 'Nur Bilddateien (PNG, JPG)'))
+  })
+  async function saveSignature(f: Blob | undefined, name: string) {
+    if (!f || isNew) return
+    if (!f.type.startsWith('image/')) { toast(T('Chỉ nhận file ảnh (PNG, JPG)', 'Nur Bilddateien (PNG, JPG)')); return }
+    setSigBusy(true)
+    try {
+      const path = await uploadHrFile(rid!, eid!, f, name)
+      const old = e!.signature
+      const at = new Date().toISOString()
+      const { error } = await supabase.from('nh_employees').update({ signature: path, signature_at: at }).eq('id', eid!)
+      if (error) throw error
+      if (old) await supabase.storage.from(HR_BUCKET).remove([old])
+      set({ signature: path, signature_at: at }); setSigPad(false)
+      toast(T('Đã lưu chữ ký', 'Unterschrift gespeichert'))
+    } catch (x) { toast(errMsg(x)) }
+    setSigBusy(false)
+  }
+  async function removeSignature() {
+    if (!e?.signature || !confirm(T('Xoá chữ ký của nhân viên này?', 'Unterschrift dieses Mitarbeiters löschen?'))) return
+    const { error } = await supabase.from('nh_employees').update({ signature: null, signature_at: null }).eq('id', eid!)
+    if (error) { toast(errMsg(error)); return }
+    await supabase.storage.from(HR_BUCKET).remove([e.signature])
+    set({ signature: null, signature_at: null })
+  }
+
   async function uploadPhoto(f: File | undefined) {
     if (!f || isNew) return
     try {
@@ -311,7 +345,7 @@ export default function EmployeePage() {
   }
   async function delEmployee() {
     if (!confirm(T(`Xoá hẳn hồ sơ ${fullName(e!)} cùng toàn bộ giấy tờ, hợp đồng, ca làm? Nếu nhân viên chỉ nghỉ việc, hãy dùng "Nghỉ việc" để giữ hồ sơ.`, `Akte ${fullName(e!)} mit allen Dokumenten, Verträgen und Schichten endgültig löschen? Bei Austritt besser „Austritt" verwenden.`))) return
-    const paths = [...docs.map((d) => d.path), ...contracts.flatMap((c) => c.files), ...(e!.photo ? [e!.photo] : [])]
+    const paths = [...docs.map((d) => d.path), ...contracts.flatMap((c) => c.files), ...(e!.photo ? [e!.photo] : []), ...(e!.signature ? [e!.signature] : [])]
     const { error } = await supabase.from('nh_employees').delete().eq('id', eid!)
     if (error) { toast(errMsg(error)); return }
     if (paths.length) await supabase.storage.from(HR_BUCKET).remove(paths)
@@ -825,6 +859,25 @@ export default function EmployeePage() {
             </div>
     </Group>
   )
+  const signatureCard = (o: { acc?: boolean } = {}) => (
+    <Group icon={<GIcon k="pen" />} title={T('Chữ ký điện tử', 'Elektronische Unterschrift')} {...(o.acc ? sec('signature') : {})}>
+      {sigUrl
+        ? <div className="row wrap" style={{ gap: 12, alignItems: 'center' }}>
+            <img className="sig-img" src={sigUrl} alt={T('Chữ ký', 'Unterschrift')} />
+            <span className="small muted">{e!.signature_at ? `${T('Lưu ngày', 'Gespeichert am')} ${dmy(e!.signature_at.slice(0, 10))}` : ''}</span>
+          </div>
+        : <p className="small muted" style={{ marginTop: 0 }}>{T('Chưa có chữ ký.', 'Noch keine Unterschrift hinterlegt.')}</p>}
+      <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
+        <label className="btn drop" {...dropSig}>{sigUrl ? T('Đổi ảnh chữ ký', 'Unterschrift ersetzen (Bild)') : T('Tải ảnh chữ ký', 'Unterschrift hochladen (Bild)')}
+          <span className="drop-hint">{T('hoặc kéo thả ảnh vào đây', 'oder Bild hierher ziehen')}</span>
+          <input type="file" accept="image/png,image/jpeg,image/*" hidden disabled={sigBusy} onChange={(ev) => { const f = ev.target.files?.[0]; saveSignature(f, f?.name || 'unterschrift.png'); ev.target.value = '' }} />
+        </label>
+        <button className="btn" onClick={() => setSigPad(true)}>✍ {T('Ký trên màn hình', 'Am Bildschirm unterschreiben')}</button>
+        {sigUrl && <button className="btn ghost" onClick={removeSignature}>{T('Xoá', 'Löschen')}</button>}
+      </div>
+      <p className="small muted" style={{ marginBottom: 0 }}>{T('Chữ ký được chèn vào cột Unterschrift của bảng Trinkgeld và phiếu chi, chỉ ở những dòng đã ghi nhận chi trả.', 'Die Unterschrift wird in der Trinkgeld-Abrechnung und im Auszahlungsbeleg eingefügt, nur bei erfassten Auszahlungen.')}</p>
+    </Group>
+  )
   const docsCard = (o: { acc?: boolean } = {}) => (
     <Group icon={<GIcon k="folder" />} title={`${T('Tài liệu', 'Dokumente')}${o.acc ? ` (${docs.length})` : ''}`} {...(o.acc ? sec('docs') : {})}>
       {uploadBox}
@@ -905,6 +958,7 @@ export default function EmployeePage() {
 
         {mobile ? <>
           {group('personal', { acc: true })}
+          {signatureCard({ acc: true })}
           {group('work', { acc: true })}
           {group('residence', { acc: true, extra: <div className="pf-sub">{resDocsList}</div> })}
           <Group icon={<GIcon k="wallet" />} title={T('Lương và bảo hiểm', 'Lohn und Versicherung')} {...sec('pay')}>
@@ -923,7 +977,7 @@ export default function EmployeePage() {
         </nav>
 
         {tab === 'overview' && <>{group('personal')}{group('work')}{group('residence')}{e.note && group('note')}</>}
-        {tab === 'personal' && <>{group('personal')}{group('note')}</>}
+        {tab === 'personal' && <>{group('personal')}{signatureCard()}{group('note')}</>}
         {tab === 'work' && <>{group('work')}{contractsCard()}{exitRow}</>}
         {tab === 'residence' && <>
           {group('residence')}
@@ -935,6 +989,9 @@ export default function EmployeePage() {
         </>}
       </div>
 
+      <Sheet open={sigPad} onClose={() => setSigPad(false)} title={T('Ký tên', 'Unterschrift')}>
+        {sigPad && <SignaturePad vi={!de} busy={sigBusy} onCancel={() => setSigPad(false)} onSave={(b) => saveSignature(b, 'unterschrift.png')} />}
+      </Sheet>
       <Sheet open={!!ct} onClose={() => setCt(null)} title={ct?.id ? T('Hợp đồng lao động', 'Arbeitsvertrag') : T('Thêm hợp đồng', 'Vertrag hinzufügen')}>
         {ct && <>
           <F l={L('Loại hợp đồng', 'Beschäftigungsart')}>
