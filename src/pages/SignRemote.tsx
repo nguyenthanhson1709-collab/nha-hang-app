@@ -48,7 +48,7 @@ export default function SignRemote({ token }: { token: string }) {
           : !info ? <p>{T('Link này không còn hiệu lực (đã ký rồi hoặc đã hết hạn). Hãy hỏi quản lý để lấy link mới.', 'Dieser Link ist nicht mehr gültig (bereits unterschrieben oder abgelaufen). Bitte frage nach einem neuen Link.')}</p>
           : <>
             <h3 style={{ marginTop: 0 }}>{T('Chữ ký điện tử', 'Elektronische Unterschrift')}: {[info.first_name, info.last_name].filter(Boolean).join(' ')}</h3>
-            <p className="small muted">{T('Chữ ký này được dùng cho bảng Trinkgeld và phiếu chi tiền của bạn.', 'Diese Unterschrift wird für deine Trinkgeld-Abrechnung und Auszahlungsbelege verwendet.')}</p>
+            <p className="small muted">{T('Chữ ký này được lưu vào hồ sơ nhân viên của bạn.', 'Diese Unterschrift wird in deiner Personalakte gespeichert.')}</p>
             <SignaturePad vi={vi} busy={busy} onSave={save} />
           </>}
         {err && <p className="small" style={{ color: 'var(--danger, #c33)' }}>{err}</p>}

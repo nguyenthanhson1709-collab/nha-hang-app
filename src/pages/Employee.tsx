@@ -266,7 +266,7 @@ export default function EmployeePage() {
     const f = Array.from(fl).find((x) => x.type.startsWith('image/'))
     if (f) uploadPhoto(f); else toast(T('Chỉ nhận file ảnh', 'Nur Bilddateien'))
   })
-  // Chữ ký điện tử: một ảnh mỗi người (tải ảnh lên hoặc ký trên màn hình), dùng cho chứng từ Trinkgeld
+  // Chữ ký điện tử: một ảnh mỗi người (tải ảnh lên hoặc ký trên màn hình), lưu trong hồ sơ
   const dropSig = dropProps((fl) => {
     const f = Array.from(fl).find((x) => x.type.startsWith('image/'))
     if (f) saveSignature(f, f.name); else toast(T('Chỉ nhận file ảnh (PNG, JPG)', 'Nur Bilddateien (PNG, JPG)'))
@@ -907,7 +907,7 @@ export default function EmployeePage() {
           </div>
         </div>
       )}
-      <p className="small muted" style={{ marginBottom: 0 }}>{T('Chữ ký được chèn vào cột Unterschrift của bảng Trinkgeld và phiếu chi, chỉ ở những dòng đã ghi nhận chi trả.', 'Die Unterschrift wird in der Trinkgeld-Abrechnung und im Auszahlungsbeleg eingefügt, nur bei erfassten Auszahlungen.')}</p>
+      <p className="small muted" style={{ marginBottom: 0 }}>{T('Chữ ký được lưu trong hồ sơ nhân viên.', 'Die Unterschrift wird in der Personalakte gespeichert.')}</p>
     </Group>
   )
   const docsCard = (o: { acc?: boolean } = {}) => (
