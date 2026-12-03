@@ -30,6 +30,8 @@ export default function WageReceipts() {
   const [form, setForm] = useState<{ emp: string; lohn: string; paid: string; amount: number; note: string; kb: boolean; sig: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<{ blob: Blob; name: string } | null>(null)
+  // Số tiền theo bảng lương DATEV đã lưu của nhân viên (tháng lương đã chọn)
+  const [slip, setSlip] = useState<{ state: 'loading' | 'none' | 'ok'; payout?: number | null; net?: number | null; paid?: number } | null>(null)
 
   const load = useCallback(async () => {
     if (!rid) return
@@ -50,6 +52,38 @@ export default function WageReceipts() {
     const k = (e: Emp) => (/bar/i.test(e.bank_name || '') ? 0 : isActive(e) ? 1 : 2)
     return k(a) - k(b) || fullName(a).localeCompare(fullName(b), 'de')
   }), [emps])
+
+  const fEmp = form?.emp || '', fLohn = form?.lohn || ''
+  useEffect(() => {
+    if (!rid || !fEmp || !fLohn) { setSlip(null); return }
+    let stop = false
+    setSlip({ state: 'loading' })
+    ;(async () => {
+      const [docs, prev] = await Promise.all([
+        supabase.from('nh_employee_docs').select('path, title').eq('employee_id', fEmp).eq('kind', 'payslip').eq('period', fLohn),
+        supabase.from('nh_wage_receipts').select('amount').eq('employee_id', fEmp).eq('lohn_period', fLohn),
+      ])
+      const paid = ((prev.data || []) as { amount: number }[]).reduce((a, x) => a + Number(x.amount), 0)
+      const list = ((docs.data || []) as { path: string; title: string | null }[]).filter((d) => !/^Quittung/i.test(d.title || '') && /\.pdf$/i.test(d.path))
+      let found: { payout: number | null; net: number | null } | null = null
+      if (list.length) {
+        const { readPayslips } = await import('../lib/payslipImport')
+        for (const d of list) {
+          const { data } = await supabase.storage.from(HR_BUCKET).download(d.path)
+          if (!data) continue
+          const slips = await readPayslips([new File([data], 'slip.pdf', { type: 'application/pdf' })]).catch(() => [])
+          const sl = slips.find((x) => x.p.period === fLohn) || slips[0]
+          if (sl) { found = { payout: sl.p.payout, net: sl.p.net }; break }
+        }
+      }
+      if (stop) return
+      if (!found) { setSlip({ state: 'none', paid }); return }
+      setSlip({ state: 'ok', ...found, paid })
+      const due = Math.round(((found.payout ?? found.net ?? 0) - paid) * 100) / 100
+      if (due > 0) setForm((f) => (f && f.emp === fEmp && f.lohn === fLohn && !f.amount ? { ...f, amount: due } : f))
+    })().catch(() => { if (!stop) setSlip({ state: 'none' }) })
+    return () => { stop = true }
+  }, [rid, fEmp, fLohn])
 
   if (!r || !canManage(role)) return null
 
@@ -144,6 +178,12 @@ export default function WageReceipts() {
               <label className="f"><span>{T('Ngày trả', 'Auszahlungsdatum')}</span><input type="date" max={todayIso()} value={form.paid} onChange={(e) => setForm({ ...form, paid: e.target.value || form.paid })} /></label>
             </div>
             <label className="f"><span>{T('Số tiền trả (€)', 'Betrag (€)')}</span><Money value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} /></label>
+            {slip && <div className="small muted" style={{ margin: '-4px 0 8px' }}>
+              {slip.state === 'loading' ? T('Đang đọc bảng lương…', 'Lohnabrechnung wird gelesen…')
+                : slip.state === 'none' ? T(`Chưa có bảng lương tháng ${form.lohn.slice(5)}/${form.lohn.slice(0, 4)} của nhân viên này, nhập tay số tiền.`, `Keine Lohnabrechnung ${form.lohn.slice(5)}/${form.lohn.slice(0, 4)} gespeichert, Betrag bitte eingeben.`)
+                : <>{T('Theo bảng lương', 'Lt. Lohnabrechnung')}: {slip.payout != null ? <>{T('Auszahlung', 'Auszahlung')} <b>{eur(slip.payout)}</b></> : null}{slip.net != null ? <> · Netto {eur(slip.net)}</> : null}</>}
+              {slip.paid ? <> · {T('đã trả bằng Quittung', 'bereits quittiert')} {eur(slip.paid)}</> : null}
+            </div>}
             <label className="f"><span>{T('Ghi chú (không bắt buộc)', 'Bemerkung (optional)')}</span><input value={form.note} placeholder={T('ví dụ: Abschlag, Restzahlung', 'z. B. Abschlag, Restzahlung')} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
             <label className="row" style={{ gap: 8, margin: '8px 0' }}><input type="checkbox" checked={form.kb} onChange={(e) => setForm({ ...form, kb: e.target.checked })} /><span>{T(`Ghi vào Kassenbuch (chi tiền mặt, Konto ${KONTO})`, `Ins Kassenbuch buchen (Ausgabe, Konto ${KONTO})`)}</span></label>
             <label className="row" style={{ gap: 8, margin: '8px 0' }}><input type="checkbox" checked={form.sig} onChange={(e) => setForm({ ...form, sig: e.target.checked })} /><span>{T('Chèn chữ ký đã lưu của nhân viên (nếu có)', 'Gespeicherte Unterschrift einfügen (falls vorhanden)')}</span></label>
