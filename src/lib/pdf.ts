@@ -256,3 +256,18 @@ export function reportPdf(title: string, r: Restaurant | null, sub: string, sect
   return pdf.output('blob')
 }
 export type { Col }
+
+/** Ghép các file gốc (ảnh / PDF) thành một PDF để xem trong app */
+export async function filesPdf(paths: string[]): Promise<Blob | null> {
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
+  let first = true
+  for (const f of paths) for (const img of await fileImages(f)) {
+    if (!first) pdf.addPage()
+    first = false
+    const el = new Image(); el.src = img; await el.decode()
+    const m = 6, s = Math.min((W - 2 * m) / el.naturalWidth, (H - 2 * m) / el.naturalHeight)
+    const w = el.naturalWidth * s, h = el.naturalHeight * s
+    pdf.addImage(img, 'JPEG', (W - w) / 2, (H - h) / 2, w, h)
+  }
+  return first ? null : pdf.output('blob')
+}

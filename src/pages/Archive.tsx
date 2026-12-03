@@ -7,7 +7,8 @@ import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
 import { fillFromMemory } from '../lib/categorize'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
-import { download, folderFiles, folderPdf, scansPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
+import { download, filesPdf, folderFiles, folderPdf, scansPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
+import PdfSheet from '../components/PdfSheet'
 import { PayTag, Top, toast, useRestaurant } from '../components/ui'
 import { MonthBar } from '../components/MonthBar'
 import { liveFlags } from '../lib/lines'
@@ -39,6 +40,9 @@ export default function Archive() {
   const setPeriod = (p: string) => nav(url(folder, p), { replace: true })
   const [docs, setDocs] = useState<Doc[]>([])
   const [zbons, setZbons] = useState<ZBon[]>([])
+  // Z tổng (nhiều ngày / cả tháng): chỉ lưu trong thư mục Z-Bon, không vào Kassenbuch
+  const [zrep, setZrep] = useState<{ id: string; date_from: string | null; date_to: string | null; total: number; files: string[] }[]>([])
+  const [view, setView] = useState<{ blob: Blob; name: string } | null>(null)
   const [extra, setExtra] = useState<ExtraBeleg[]>([])
   const [locked, setLocked] = useState(false)
   const [unitBusy, setUnitBusy] = useState('')
@@ -98,6 +102,7 @@ export default function Archive() {
     const { from, to } = monthRange(period)
     docsInRange(rid, from, to, true).then(async (ds) => { setDocs(ds); if (await fillFromMemory(ds).catch(() => 0)) setDocs([...ds]) }).catch((e) => toast(errMsg(e)))
     if (m) supabase.from('nh_zbons').select('*').eq('restaurant_id', rid).eq('period', period).order('z_date').then(({ data }) => setZbons((data || []) as ZBon[]))
+    if (m) supabase.from('nh_zbon_reports').select('id, date_from, date_to, total, files').eq('restaurant_id', rid).eq('period', period).order('created_at').then(({ data }) => setZrep((data || []) as typeof zrep))
     lockedPeriods(rid).then((s) => setLocked(s.has(period)))
     // Chi/thu khác trong Kassenbuch có ảnh hoá đơn -> thuộc thư mục Bargeld
     if (m) supabase.from('nh_cash_moves').select('move_date, type, description, files').eq('restaurant_id', rid).eq('period', period).then(({ data }) =>
@@ -244,6 +249,7 @@ export default function Archive() {
                 <div className="alert ok">✓ {t('zAdded', { n: String(zb.added.length) })}{zb.skipped.length > 0 && ` · ${t('bulkSkipped', { n: String(zb.skipped.length) })}`}</div>
                 <div className="small">
                   {zb.added.map((x, i) => <div key={'a' + i}>{x.warn ? '⚠️' : '✓'} {dmy(x.date)} · {eur(x.total)} <span className="muted">({x.src})</span>{x.warn && <> · <span className="tag warn">{t('zCheck')}</span></>}</div>)}
+                  {zb.reports.map((x, i) => <div key={'r' + i}>📁 {lang === 'de' ? 'Z-Gesamtbericht' : 'Z tổng'} {x.from ? `${dmy(x.from)}–` : ''}{dmy(x.to)} · {eur(x.total)} <span className="muted">({x.src} · {lang === 'de' ? 'nur abgelegt, nicht im Kassenbuch' : 'chỉ lưu, không vào Kassenbuch'})</span></div>)}
                   {zb.skipped.map((x, i) => <div key={'s' + i} className="muted">✕ {x.src}{x.date && ` · ${dmy(x.date)}`} ({x.why === 'dup' ? t('zDup') : x.why === 'AI' ? t('bulkUnread') : x.why})</div>)}
                 </div>
                 {zb.added.length > 0 && <Link className="btn block" style={{ marginTop: 8, textAlign: 'center' }} to={`/r/${rid}/kb`}>Kassenbuch →</Link>}
@@ -402,7 +408,24 @@ export default function Archive() {
               <div className="num">{eur(z.total)}</div>
             </Link>
           ))}
-          {!items.length && !(folder === 'Rechnungsausgang' && zbons.length) && <div className="it muted">{t('noData')}</div>}
+          {!found && folder === 'Rechnungsausgang' && zrep.map((x) => (
+            <div className="it click" key={x.id} onClick={async () => {
+              setBusy('…')
+              try { const b = await filesPdf(x.files); if (b) setView({ blob: b, name: `Z-Gesamtbericht_${x.date_to || period}.pdf` }); else toast(t('noData')) } catch (e) { toast(errMsg(e)) }
+              setBusy('')
+            }}>
+              <div className="grow"><div className="t">📁 {lang === 'de' ? 'Z-Gesamtbericht' : 'Z tổng'}</div><div className="small muted">{x.date_from ? `${dmy(x.date_from)} – ` : ''}{x.date_to ? dmy(x.date_to) : ''} · {lang === 'de' ? 'nicht im Kassenbuch' : 'không vào Kassenbuch'}</div></div>
+              <div className="num muted">{eur(x.total)}</div>
+              {!locked && <button className="ghost small" title={t('delete')} onClick={async (e) => {
+                e.stopPropagation()
+                if (!confirm(lang === 'de' ? 'Z-Gesamtbericht löschen?' : 'Xoá Z tổng này?')) return
+                const { error } = await supabase.from('nh_zbon_reports').delete().eq('id', x.id)
+                if (error) { toast(errMsg(error)); return }
+                setZrep((l) => l.filter((y) => y.id !== x.id)); toast(t('deleted'))
+              }}>🗑</button>}
+            </div>
+          ))}
+          {!items.length && !(folder === 'Rechnungsausgang' && (zbons.length || zrep.length)) && <div className="it muted">{t('noData')}</div>}
         </div>
         {!found && <div className="row between small muted" style={{ marginBottom: 12 }}><span>{items.length + (folder === 'Rechnungsausgang' ? zbons.length : 0)} Belege</span><b>{eur(sum + (folder === 'Rechnungsausgang' ? zSum : 0))}</b></div>}
 
@@ -410,6 +433,7 @@ export default function Archive() {
 
         {m && !found && !folder && actions}
       </div>
+      {view && <PdfSheet pdf={view.blob} title={view.name} onClose={() => setView(null)} actions={[{ label: t('exportPdf'), primary: true, onClick: () => download(view.blob, view.name) }]} />}
     </>
   )
 }

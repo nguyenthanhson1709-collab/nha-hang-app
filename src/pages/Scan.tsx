@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { dropProps } from '../lib/drop'
 import { supabase, errMsg, type Category, type PayMethod } from '../lib/supabase'
 import { canManage, useApp, useRole } from '../lib/app'
-import { useT } from '../lib/i18n'
+import { useLang, useT } from '../lib/i18n'
 import { todayIso, r2 } from '../lib/format'
 import { BLUR_LIMIT, compressImage, parseEInvoice, parseInvoice, parseZbon, pdfEmbeddedXml, readText, sharpness, unlockPdf, type ParsedInvoice } from '../lib/ocr'
 import { dupKey, findDuplicate, saveChildren, uploadFiles } from '../lib/data'
@@ -11,7 +11,7 @@ import { splitScan, type ScanGroup } from '../lib/bulk'
 import { categorizeLines } from '../lib/categorize'
 import { Top, toast, useRestaurant } from '../components/ui'
 import Scanner, { type ScannedPage } from '../components/Scanner'
-import { aiReadInvoice, aiReadZbon, lastAiError } from '../lib/ai'
+import { aiReadInvoice, aiReadZbonFull, lastAiError, saveZReport } from '../lib/ai'
 import { autoProblems } from '../lib/autocheck'
 
 type Kind = 'purchase' | 'zbon' | 'sales'
@@ -87,6 +87,7 @@ export default function Scan() {
   const { rid } = useParams()
   const [sp] = useSearchParams()
   const t = useT()
+  const { lang } = useLang()
   const nav = useNavigate()
   const r = useRestaurant(rid)
   const role = useRole(rid)
@@ -201,7 +202,19 @@ export default function Scan() {
       }
       // Z-Bon
       const imgs = pages.filter((p) => !p.type.includes('xml'))
-      const aiZ = await aiReadZbon(rid!, imgs)
+      const full = await aiReadZbonFull(rid!, imgs)
+      const aiZ = full?.z ?? null
+      // Z tổng (nhiều ngày / cả tháng): chỉ lưu vào thư mục Z-Bon, không vào Kassenbuch
+      if (aiZ && full?.period && (full.period.to || aiZ.z_date)) {
+        setBusy(t('uploading'))
+        const end = (full.period.to || aiZ.z_date)!
+        const files = await uploadFiles(rid!, end, pages.map((p) => p.blob), pages.map((p) => p.name))
+        const rep = await saveZReport(rid!, aiZ, full.period, files, pages.map((p) => p.name).join(', '))
+        toast(`✓ ${lang === 'de' ? 'Z-Gesamtbericht im Ordner Z-Bon abgelegt (nicht im Kassenbuch)' : 'Đã lưu Z tổng vào thư mục Z-Bon (không vào Kassenbuch)'}`)
+        setPages([]); setBusy('')
+        nav(`/r/${rid}/archive?f=Rechnungsausgang&m=${rep.period}`)
+        return
+      }
       let text = aiZ ? 'AI: ' + JSON.stringify(aiZ) : ''
       if (!aiZ) for (const p of imgs) { try { text += (await readText(p.blob, p.type)) + '\n' } catch { /* đọc lỗi: nhập tay */ } }
       setBusy(t('uploading'))
