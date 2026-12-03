@@ -93,6 +93,11 @@ export function buildBookings(docs: Doc[], zbons: ZBon[], moves: CashMove[], r: 
     const [s0, h, txt0] = MV[m.type]
     const viva = m.channel === 'viva'
     const s = viva ? '1210' : s0, txt = viva ? 'Kartenzahlung Viva Wallet' : txt0
+    if (m.channel === 'lohn') {
+      // Lohn bar (Quittung): Konto Lohn- und Gehaltsverrechnung an Kasse
+      out.push({ date: m.move_date, amount: Number(m.amount), soll: m.konto || '1755', haben: '1000', bu: '', text: m.description || 'Lohn bar', beleg: '', source: m.id })
+      continue
+    }
     if (m.channel === 'trinkgeld') {
       // Trinkgeld-Auszahlung: Konto lt. Einstellungen des Moduls Trinkgeld, nicht als Betriebsausgabe (4900)
       out.push({ date: m.move_date, amount: Number(m.amount), soll: m.konto || '', haben: '1000', bu: '', text: m.description || 'Trinkgeld-Auszahlung', beleg: '', source: m.id })
