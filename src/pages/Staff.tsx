@@ -13,7 +13,7 @@ import type { SlipResult } from '../lib/payslipImport'
 
 type Row = Employee & { id: string }
 type Filter = 'all' | 'active' | 'left'
-type Sort = 'pnr' | 'name' | 'job' | 'ct' | 'date'
+type Sort = 'pnr' | 'name' | 'job' | 'ct' | 'date' | 'sig'
 const CT_ORDER: Record<string, number> = { vollzeit: 0, teilzeit: 1, minijob: 2, werkstudent: 3, aushilfe: 4 }
 
 const SI = {
@@ -103,6 +103,7 @@ export default function Staff() {
         const dk = (e: Row) => (filter === 'left' ? e.exit_date : e.entry_date) || ''
         const c = sort.k === 'pnr' ? pnrNum(a) - pnrNum(b)
           : sort.k === 'date' ? dk(a).localeCompare(dk(b))
+          : sort.k === 'sig' ? (a.signature_at || (a.signature ? '0' : '')).localeCompare(b.signature_at || (b.signature ? '0' : '')) || pnrNum(b) - pnrNum(a)
           : sort.k === 'job' ? (jobName(a.job_title) || '\uffff').localeCompare(jobName(b.job_title) || '\uffff', 'de') || pnrNum(b) - pnrNum(a)
           : sort.k === 'ct' ? (CT_ORDER[a.employment_type || ''] ?? 9) - (CT_ORDER[b.employment_type || ''] ?? 9) || pnrNum(b) - pnrNum(a)
           : fullName(a).localeCompare(fullName(b), 'de')
@@ -204,6 +205,7 @@ export default function Staff() {
               {sortHead('job', T('Vị trí', 'Tätigkeit'))}
               {sortHead('ct', T('Hợp đồng', 'Beschäftigung'))}
               {sortHead('date', filter === 'left' ? T('Ngày nghỉ', 'Austritt') : T('Ngày vào làm', 'Eintritt'))}
+              {sortHead('sig', T('Chữ ký', 'Unterschrift'))}
               <span />
             </div>
             {shown.map((e) => {
@@ -211,6 +213,11 @@ export default function Staff() {
               const d = permitDaysLeft(e.residence_permit_until)
               const ct = e.employment_type
               const date = filter === 'left' ? e.exit_date : e.entry_date
+              // Chữ ký nhân viên (dùng cho Trinkgeld, Quittung…): đã ký / đã gửi link / chưa ký (người dùng yêu cầu 04.12.2026)
+              const sig = e.signature
+                ? <span className="st-sig ok" title={T('Đã ký', 'Unterschrieben')}>✓ {e.signature_at ? dmy(e.signature_at.slice(0, 10)) : T('Đã ký', 'Unterschrieben')}</span>
+                : e.sign_token ? <span className="st-sig warn">{T('Đã gửi link', 'Link gesendet')}</span>
+                : <span className="st-sig no">{T('Chưa ký', 'Fehlt')}</span>
               return (
                 <button key={e.id} className="st-tr" role="row" onClick={() => nav(`/r/${rid}/hr/${e.id}`)}>
                   <span className="st-pnr">{e.personnel_no || '—'}</span>
@@ -225,12 +232,14 @@ export default function Staff() {
                         <span className={`ct ct-${ct || 'none'}`}>{ct ? EMP_TYPES[ct][li] : T('Chưa rõ hợp đồng', 'Ohne Angabe')}</span>
                         <span className="st-md">{date ? dmy(date) : ''}</span>
                         {e.job_title && <span className="st-mj">{jobName(e.job_title)}</span>}
+                        <span className="st-ms">{T('Chữ ký', 'Unterschrift')}: {sig}</span>
                       </span>
                     </span>
                   </span>
                   <span className={`st-job-c${e.job_title ? '' : ' muted'}`}>{jobName(e.job_title) || '—'}</span>
                   <span className={`st-ct ct ct-${ct || 'none'}`}>{ct ? EMP_TYPES[ct][li] : '—'}</span>
                   <span className="st-date">{date ? dmy(date) : '—'}</span>
+                  <span className="st-sigc">{sig}</span>
                   <span className="st-chev"><SIcon k="chev" /></span>
                 </button>
               )
