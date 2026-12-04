@@ -22,6 +22,7 @@ import PdfSheet from '../components/PdfSheet'
 import { SignaturePad } from '../components/SignaturePad'
 import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
+import { WorkInfoSheet } from '../components/WorkInfoSheet'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
 
 type K = keyof Employee
@@ -49,6 +50,7 @@ const GI = {
   download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
   more: <><circle cx="5" cy="12" r="1.6" fill="currentColor" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><circle cx="19" cy="12" r="1.6" fill="currentColor" /></>,
   chev: <path d="M6 9l6 6 6-6" />,
+  send: <><path d="M3.5 20.5l1.3-4A8.5 8.5 0 1 1 8 19.6z" /><path d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.6-2-1-1 .8a5 5 0 0 1-2.7-2.7l.8-1-1-2z" /></>,
 }
 type GKey = keyof typeof GI
 function GIcon({ k }: { k: GKey }) {
@@ -125,6 +127,7 @@ export default function EmployeePage() {
   const [showPay, setShowPay] = useState(false)
   const [pick, setPick] = useState<Record<string, File | null> | null>(null)
   const [fv, setFv] = useState<{ title: string; blob: Blob; name: string; slip?: boolean } | null>(null)
+  const [waInfo, setWaInfo] = useState(false)
   const [exitF, setExitF] = useState<{ date: string | null; reason: string } | null>(null)
   // Trợ lý giọng nói mở thẳng: ?slip=YYYY-MM | last (mở bảng lương), ?tab=pay|work|leave|docs…
   const [sp, setSp] = useSearchParams()
@@ -921,6 +924,7 @@ export default function EmployeePage() {
   const exportsList = [
     { k: 'contract', icon: 'file' as GKey, label: T('Hợp đồng lao động (Word)', 'Arbeitsvertrag (Word)'), short: T('Hợp đồng', 'Vertrag'), title: T('Hợp đồng lao động (Word), điền sẵn thông tin nhân viên', 'Arbeitsvertrag (Word) mit Mitarbeiterdaten'), run: makeContract },
     { k: 'ab', icon: 'file' as GKey, label: 'Arbeitgeberbestätigung', short: 'Arbeitgeberbestätigung', title: T('Giấy xác nhận đang làm việc (PDF)', 'Arbeitgeberbestätigung (PDF)'), run: () => setAb({ anrede: 'Herr', job: e.job_title || '', date: todayIso() }) },
+    { k: 'wa', icon: 'send' as GKey, label: T('Gửi thông tin giờ làm, lương (WhatsApp)', 'Arbeitszeit und Lohn senden (WhatsApp)'), short: 'WhatsApp', title: T('Gửi số giờ/tuần, số buổi, giờ/ngày, lương brutto cho nhân viên qua WhatsApp', 'Arbeitszeit und Bruttolohn per WhatsApp an den Mitarbeiter senden'), run: () => setWaInfo(true) },
     { k: 'pb', icon: 'download' as GKey, label: T('Tải Personalbogen (PDF)', 'Personalbogen herunterladen (PDF)'), short: 'PDF', title: 'Personalbogen PDF', run: () => download(personalbogenPdf(e, r, hs?.company_name || null), `Personalbogen_${e.last_name}_${e.first_name}.pdf`.replace(/\s+/g, '_')) },
   ]
 
@@ -1106,6 +1110,7 @@ export default function EmployeePage() {
         })()}
       </Sheet>
 
+      <WorkInfoSheet emp={waInfo ? e : null} company={hs?.company_name || e.company || r.name} uiDe={de} onClose={() => setWaInfo(false)} />
       <Sheet open={!!exitF} onClose={() => setExitF(null)} title={T('Nghỉ việc / huỷ hợp đồng', 'Austritt / Kündigung')}>
         {exitF && <>
           <F l={L('Ngày làm việc cuối', 'Austrittsdatum')}><DateField value={exitF.date} onChange={(d) => setExitF({ ...exitF, date: d })} /></F>

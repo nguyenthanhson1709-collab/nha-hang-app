@@ -10,6 +10,7 @@ import { Sheet, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { LangSwitch } from '../components/LangSwitch'
 import { dropProps } from '../lib/drop'
 import type { SlipResult } from '../lib/payslipImport'
+import { WorkInfoSheet } from '../components/WorkInfoSheet'
 
 type Row = Employee & { id: string }
 type Filter = 'all' | 'active' | 'left'
@@ -25,6 +26,7 @@ const SI = {
   gear: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>,
   chev: <path d="M9 6l6 6-6 6" />,
+  wa: <><path d="M3.5 20.5l1.3-4A8.5 8.5 0 1 1 8 19.6z" /><path d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.6-2-1-1 .8a5 5 0 0 1-2.7-2.7l.8-1-1-2z" /></>,
   upload: <><path d="M12 15V4M7 9l5-5 5 5" /><path d="M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4" /></>,
 }
 function SIcon({ k }: { k: keyof typeof SI }) {
@@ -51,6 +53,8 @@ export default function Staff() {
   const [editCo, setEditCo] = useState<string | null>(null)
   const [imp, setImp] = useState<{ busy: boolean; prog: string; res: SlipResult[] | null } | null>(null)
   const [stickTop, setStickTop] = useState(0)
+  // Gửi thông tin giờ làm / lương cho từng nhân viên qua WhatsApp
+  const [wa, setWa] = useState<Row | null>(null)
 
   const load = () => {
     supabase.from('nh_employees').select('*').eq('restaurant_id', rid).order('last_name').order('first_name')
@@ -240,7 +244,11 @@ export default function Staff() {
                   <span className={`st-ct ct ct-${ct || 'none'}`}>{ct ? EMP_TYPES[ct][li] : '—'}</span>
                   <span className="st-date">{date ? dmy(date) : '—'}</span>
                   <span className="st-sigc">{sig}</span>
-                  <span className="st-chev"><SIcon k="chev" /></span>
+                  <span className="st-act">
+                    <span role="button" tabIndex={0} className="st-wa" title={T('Gửi thông tin qua WhatsApp', 'Infos per WhatsApp senden')} aria-label={T('Gửi thông tin qua WhatsApp', 'Infos per WhatsApp senden')}
+                      onClick={(ev) => { ev.stopPropagation(); setWa(e) }} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); setWa(e) } }}><SIcon k="wa" /></span>
+                    <span className="st-chev"><SIcon k="chev" /></span>
+                  </span>
                 </button>
               )
             })}
@@ -282,6 +290,8 @@ export default function Staff() {
           })()}
         </>}
       </Sheet>
+
+      <WorkInfoSheet emp={wa} company={hs?.company_name || r.name} uiDe={de} onClose={() => setWa(null)} />
 
       <Sheet open={editCo != null} onClose={() => setEditCo(null)} title={T('Công ty của nhà hàng', 'Firma des Restaurants')}>
         <label className="f"><span>{T('Tên công ty (Firma), in trên giấy tờ nhân viên', 'Firma (erscheint im Personalbogen)')}</span>
