@@ -130,14 +130,12 @@ export function WorkInfoSheet({ emp, company, uiDe, onClose }: { emp: Employee |
       </label>
       {edited && <button className="ghost small" onClick={() => setEdited(false)}>{T('↺ Soạn lại tự động', '↺ Neu erstellen')}</button>}
       <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
-        <a className={`btn primary wi-wa${ph ? '' : ' disabled'}`} href={ph ? `https://wa.me/${ph}?text=${encodeURIComponent(text)}` : undefined} target="_blank" rel="noreferrer"
-          onClick={(ev) => { if (!ph) { ev.preventDefault(); toast(T('Hồ sơ chưa có số điện thoại', 'Keine Telefonnummer in der Personalakte')) } }}>
-          WhatsApp
-        </a>
+        {/* Không có số: wa.me không kèm số, WhatsApp tự cho chọn người nhận */}
+        <a className="btn primary wi-wa" href={`https://wa.me/${ph}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">WhatsApp</a>
         <button className="btn" onClick={copy}>{T('Chép tin nhắn', 'Kopieren')}</button>
         {'share' in navigator && <button className="btn" onClick={() => navigator.share({ text }).catch(() => {})}>{T('Chia sẻ', 'Teilen')}</button>}
       </div>
-      {!ph && <p className="small muted" style={{ marginBottom: 0 }}>{T('Chưa có số điện thoại: bấm Chép rồi dán vào WhatsApp, hoặc thêm số trong hồ sơ.', 'Ohne Telefonnummer: Kopieren und in WhatsApp einfügen.')}</p>}
+      {!ph && <p className="small muted" style={{ marginBottom: 0 }}>{T('Hồ sơ chưa có số điện thoại: bấm WhatsApp rồi chọn người nhận trong WhatsApp, hoặc thêm số trong hồ sơ.', 'Keine Telefonnummer: nach dem Tippen auf WhatsApp den Empfänger dort auswählen.')}</p>}
     </Sheet>
   )
 }
