@@ -41,6 +41,7 @@ import RcIngredients from './congthuc/pages/Ingredients'
 import RcConcepts from './congthuc/pages/Concepts'
 import Assistant from './components/Assistant'
 import SignRemote from './pages/SignRemote'
+import { JobBar } from './components/JobBar'
 // Trinkgeld nur bei Bedarf laden (PDF-Bibliothek nicht im Startpaket)
 const TgApp = lazy(() => import('./trinkgeld/TgApp'))
 
@@ -150,6 +151,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="*" element={<Navigate to={start} replace />} />
         </Routes>
         <HomeNav start={start} />
+        <JobBar />
         <Assistant />
       </HashRouter>
     </AppCtx.Provider>
