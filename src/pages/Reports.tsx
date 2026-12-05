@@ -14,11 +14,13 @@ import { docsInRange, zbonsInRange } from '../lib/data'
 import { download, reportPdf } from '../lib/pdf'
 import { Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { TileIcon } from '../components/Icons'
-import { keyOf, keyTotals, lineKg } from '../lib/keyItems'
+import { KEY_ITEMS, keyOf, lineKg } from '../lib/keyItems'
 
 type Mode = 'day' | 'month' | 'quarter' | 'year' | 'custom'
 type Tab = 'umsatz' | 'supplier' | 'food' | 'drink' | 'nonfood'
-type Item = { name: string; qty: number; sum: number; n: number; last: string; suppliers: Set<string>; ids: string[]; cid: string | null; unit: string; kg: number; kgN: number }
+type Item = { name: string; qty: number; sum: number; n: number; last: string; suppliers: Set<string>; ids: string[]; cid: string | null; unit: string; kg: number; kgN: number; kgSum: number; key: string }
+type IGroup = { id: string; name: string; members: string[] }
+type GRow = { id: string; label: string; custom: boolean; items: Item[]; sum: number; kg: number; kgSum: number; other: Map<string, number> }
 type DL = NonNullable<Doc['nh_document_lines']>[number]
 
 const TABS: { k: Tab; icon: string; vi: string; de: string }[] = [
@@ -91,9 +93,9 @@ function itemKey(name: string) {
 function addItem(map: Map<string, Item>, l: DL, date: string, supplier: string) {
   const k = itemKey(l.name)
   if (!k) return
-  const it = map.get(k) || { name: l.name.trim(), qty: 0, sum: 0, n: 0, last: '', suppliers: new Set<string>(), ids: [], cid: null, unit: '', kg: 0, kgN: 0 }
+  const it = map.get(k) || { name: l.name.trim(), qty: 0, sum: 0, n: 0, last: '', suppliers: new Set<string>(), ids: [], cid: null, unit: '', kg: 0, kgN: 0, kgSum: 0, key: k }
   const kg = lineKg({ name: l.name, qty: l.qty ?? null, unit: l.unit ?? null, total: l.total })
-  if (kg != null) { it.kg += kg; it.kgN++ }
+  if (kg != null) { it.kg += kg; it.kgN++; it.kgSum += Number(l.total) }
   it.qty += Number(l.qty || 1); it.sum += Number(l.total); it.n++
   if (l.id) it.ids.push(l.id)
   if (date >= it.last) { it.last = date; it.cid = l.category_id; if (l.unit) it.unit = l.unit }
@@ -207,15 +209,73 @@ export default function Reports() {
     return { ...res, none, noneItems }
   }, [docs, kindOf])
 
-  // Nguyên liệu chính (bò, gà, tofu, Lachs, Tuna): tìm theo tên trong mọi dòng hoá đơn, kể cả dòng chưa có nhóm
-  const keys = useMemo(() => keyTotals((docs || []).flatMap((d) => d.nh_document_lines || [])), [docs])
+  // Nhóm mặt hàng: nhóm người dùng tự gom (nh_item_groups) + 5 nguyên liệu chính tìm theo tên (bò, gà, tofu, Lachs, Tuna)
+  const [igroups, setIgroups] = useState<IGroup[]>([])
+  const [igMissing, setIgMissing] = useState(false)
+  const loadGroups = () => supabase.from('nh_item_groups').select('id,name,members').order('name').then(({ data, error }) => {
+    if (error) { setIgMissing(true); return }
+    setIgMissing(false); setIgroups((data || []) as IGroup[])
+  })
+  useEffect(() => { loadGroups() }, [])
   const [keyOpen, setKeyOpen] = useState<string | null>(null)
-  const keyItemsOf = (k: string) => {
-    const m = new Map<string, Item>()
-    for (const src of [group.food.items, group.drink.items, group.nonfood.items, group.noneItems]) for (const [n, it] of src) if (keyOf(it.name)?.k === k) m.set(n, it)
-    return m
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const groupRows = (src: Map<string, Item>[], withKeys: boolean): GRow[] => {
+    const all = new Map<string, Item>()
+    for (const m of src) for (const [k, it] of m) { const o = all.get(k); if (!o) all.set(k, it); else all.set(k, { ...o, qty: o.qty + it.qty, sum: o.sum + it.sum, n: o.n + it.n, kg: o.kg + it.kg, kgN: o.kgN + it.kgN, kgSum: o.kgSum + it.kgSum, ids: [...o.ids, ...it.ids], suppliers: new Set([...o.suppliers, ...it.suppliers]) }) }
+    const owner = new Map<string, string>()
+    for (const g of igroups) for (const m of g.members) owner.set(m, g.id)
+    const rows: GRow[] = [
+      ...igroups.map((g) => ({ id: g.id, label: g.name, custom: true })),
+      ...(withKeys ? KEY_ITEMS.map((d) => ({ id: 'key:' + d.k, label: lang === 'de' ? d.de : d.vi, custom: false })) : []),
+    ].map((r) => ({ ...r, items: [] as Item[], sum: 0, kg: 0, kgSum: 0, other: new Map<string, number>() }))
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    for (const [k, it] of all) {
+      const gid = owner.get(k) || (withKeys ? (keyOf(it.name) ? 'key:' + keyOf(it.name)!.k : null) : null)
+      const r = gid ? byId.get(gid) : null
+      if (!r) continue
+      r.items.push(it); r.sum += it.sum; r.kg += it.kg; r.kgSum += it.kgSum
+      if (!it.kgN) { const u = it.unit || 'Stk'; r.other.set(u, (r.other.get(u) || 0) + it.qty) }
+    }
+    return rows.filter((r) => r.custom ? r.items.length || withKeys : true)
   }
-  const keyQty = (x: (typeof keys)[number]) => [x.kg ? `${qtyFmt(x.kg)} kg` : '', ...[...x.other].map(([u, q]) => `${qtyFmt(q)} ${u}`)].filter(Boolean).join(' + ') || '—'
+  const keyQty = (x: GRow) => [x.kg ? `${qtyFmt(x.kg)} kg` : '', ...[...x.other].map(([u, q]) => `${qtyFmt(q)} ${u}`)].filter(Boolean).join(' + ') || '—'
+  const L = (vi: string, de: string) => (lang === 'de' ? de : vi)
+  async function groupPicked() {
+    if (!picked.size) return
+    const names = igroups.map((g) => g.name).join(', ')
+    const name = prompt(L(`Tên nhóm cho ${picked.size} mặt hàng${names ? ` (gõ tên có sẵn để thêm vào: ${names})` : ''}`, `Gruppenname für ${picked.size} Artikel${names ? ` (vorhandenen Namen eingeben zum Hinzufügen: ${names})` : ''}`))?.trim()
+    if (!name) return
+    try {
+      const keysSel = [...picked]
+      // Mỗi mặt hàng chỉ thuộc một nhóm: bỏ khỏi nhóm cũ
+      for (const g of igroups) {
+        if (g.name.toLowerCase() === name.toLowerCase()) continue
+        const rest = g.members.filter((m) => !picked.has(m))
+        if (rest.length !== g.members.length) { const { error } = await supabase.from('nh_item_groups').update({ members: rest, updated_at: new Date().toISOString() }).eq('id', g.id); if (error) throw error }
+      }
+      const ex = igroups.find((g) => g.name.toLowerCase() === name.toLowerCase())
+      const { error } = ex
+        ? await supabase.from('nh_item_groups').update({ members: [...new Set([...ex.members, ...keysSel])], updated_at: new Date().toISOString() }).eq('id', ex.id)
+        : await supabase.from('nh_item_groups').insert({ name, members: keysSel })
+      if (error) throw error
+      setPicked(new Set()); await loadGroups(); toast(t('saved'))
+    } catch (e) { toast(errMsg(e)) }
+  }
+  async function ungroup(g: GRow, key: string) {
+    const cur = igroups.find((x) => x.id === g.id); if (!cur) return
+    const { error } = await supabase.from('nh_item_groups').update({ members: cur.members.filter((m) => m !== key), updated_at: new Date().toISOString() }).eq('id', g.id)
+    if (error) toast(errMsg(error)); else loadGroups()
+  }
+  async function delGroup(g: GRow) {
+    if (!confirm(L(`Xoá nhóm "${g.label}"? Các mặt hàng vẫn giữ nguyên.`, `Gruppe "${g.label}" löschen? Artikel bleiben erhalten.`))) return
+    const { error } = await supabase.from('nh_item_groups').delete().eq('id', g.id)
+    if (error) toast(errMsg(error)); else loadGroups()
+  }
+  async function renGroup(g: GRow) {
+    const name = prompt(L('Tên mới', 'Neuer Name'), g.label)?.trim(); if (!name || name === g.label) return
+    const { error } = await supabase.from('nh_item_groups').update({ name }).eq('id', g.id)
+    if (error) toast(errMsg(error)); else loadGroups()
+  }
 
   // Đổi nhóm của một mặt hàng: sửa mọi dòng cùng tên trong kỳ đang xem + nhớ cho lần sau
   async function setCat(it: Item, cid: string | null) {
@@ -290,8 +350,8 @@ export default function Reports() {
     if (tab === 'food' || tab === 'drink' || tab === 'nonfood') {
       const g = group[tab]
       return [
-        ...(tab === 'food' ? [{ title: 'Hauptzutaten', cols: [{ h: 'Zutat', w: 60 }, { h: 'Menge', w: 50, right: true }, { h: 'Ø €/kg', w: 30, right: true }, { h: 'Brutto', w: 42, right: true }],
-          rows: keys.map((x) => [x.def.de, keyQty(x), x.kg ? eur(x.kgSum / x.kg) : '—', eur(x.sum)]) }] : []),
+        ...((() => { const gr = groupRows([g.items, group.noneItems], tab === 'food').filter((x) => x.items.length); return gr.length ? [{ title: 'Artikelgruppen', cols: [{ h: 'Gruppe', w: 60 }, { h: 'Menge', w: 50, right: true }, { h: 'Ø €/kg', w: 30, right: true }, { h: 'Brutto', w: 42, right: true }],
+          rows: gr.map((x) => [x.label, keyQty(x), x.kg ? eur(x.kgSum / x.kg) : '—', eur(x.sum)]) }] : [] })()),
         { title: `${tabName(tab)} nach Warengruppe`, cols: [{ h: 'Warengruppe', w: 140 }, { h: 'Brutto', w: 42, right: true }],
           rows: [...g.subs.entries()].sort((a, b) => b[1] - a[1]).map(([cid, v]) => [categories.find((c) => c.id === cid)?.name_de || '?', eur(v)]), foot: ['Summe', eur(g.sum)] },
         { title: `${tabName(tab)}: Artikel`, cols: itemCols, rows: itemAoa(g.items) },
@@ -420,30 +480,57 @@ export default function Reports() {
                 <Bars data={[...groupTab.subs.entries()].sort((a, b) => b[1] - a[1]).map(([cid, v]) => ({ label: catName(categories.find((c) => c.id === cid), lang), value: v }))} />
                 {group.none > 0 && <div className="small muted">{t('uncategorized')}: {eur(group.none)}</div>}
               </div>
-              {tab === 'food' && (
-                <div className="card">
-                  <b>{lang === 'de' ? 'Hauptzutaten' : 'Nguyên liệu chính'}</b>
-                  <div className="tbl-wrap" style={{ marginTop: 8 }}>
-                    <table>
-                      <thead><tr><th>{lang === 'de' ? 'Zutat' : 'Nguyên liệu'}</th><th className="num">{t('qty')}</th><th className="num">Ø €/kg</th><th className="num">{t('total')}</th></tr></thead>
-                      <tbody>
-                        {keys.map((x) => (
-                          <tr key={x.def.k} style={{ cursor: x.lines ? 'pointer' : undefined }} onClick={() => x.lines && setKeyOpen(keyOpen === x.def.k ? null : x.def.k)}>
-                            <td><b>{lang === 'de' ? x.def.de : x.def.vi}</b>{x.lines > 0 && <span className="muted"> {keyOpen === x.def.k ? '▾' : '›'}</span>}</td>
-                            <td className="num" style={{ whiteSpace: 'nowrap' }}>{keyQty(x)}</td>
-                            <td className="num">{x.kg ? eur(x.kgSum / x.kg, false) : '—'}</td>
-                            <td className="num"><b>{eur(x.sum, false)}</b></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+              {(() => {
+                const gr = groupRows([groupTab.items, group.noneItems], tab === 'food')
+                if (!gr.length) return null
+                return (
+                  <div className="card">
+                    <b>{L('Nhóm mặt hàng', 'Artikelgruppen')}</b>
+                    <div className="tbl-wrap" style={{ marginTop: 8 }}>
+                      <table>
+                        <thead><tr><th>{L('Nhóm', 'Gruppe')}</th><th className="num">{t('qty')}</th><th className="num">Ø €/kg</th><th className="num">{t('total')}</th></tr></thead>
+                        <tbody>
+                          {gr.map((x) => (
+                            <tr key={x.id} style={{ cursor: x.items.length ? 'pointer' : undefined }} onClick={() => x.items.length && setKeyOpen(keyOpen === x.id ? null : x.id)}>
+                              <td><b>{x.label}</b>{x.items.length > 0 && <span className="muted"> ({x.items.length}) {keyOpen === x.id ? '▾' : '›'}</span>}</td>
+                              <td className="num" style={{ whiteSpace: 'nowrap' }}>{keyQty(x)}</td>
+                              <td className="num">{x.kg ? eur(x.kgSum / x.kg, false) : '—'}</td>
+                              <td className="num"><b>{eur(x.sum, false)}</b></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {(() => {
+                      const g = gr.find((x) => x.id === keyOpen); if (!g) return null
+                      return (
+                        <div style={{ marginTop: 8 }}>
+                          {g.custom && (
+                            <div className="row" style={{ gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                              <button className="ghost small" onClick={() => renGroup(g)}>✎ {L('Đổi tên', 'Umbenennen')}</button>
+                              <button className="ghost small" onClick={() => delGroup(g)}>🗑 {L('Xoá nhóm', 'Gruppe löschen')}</button>
+                            </div>
+                          )}
+                          <ItemTable items={[...g.items].sort((a, b) => b.sum - a.sum)} t={t} showSupplier onRemove={g.custom ? (it) => ungroup(g, it.key) : undefined} />
+                        </div>
+                      )
+                    })()}
+                    <div className="small muted" style={{ marginTop: 6 }}>{L('Gom thêm: tích ô ☐ trước các mặt hàng ở bảng dưới rồi bấm "Gom thành nhóm". 5 nhóm bò, gà, tofu, Lachs, Tuna tự tìm theo tên hàng.', 'Weitere gruppieren: Artikel unten ankreuzen und „Gruppieren" tippen. Rind, Hähnchen, Tofu, Lachs, Thunfisch werden automatisch nach Namen erkannt.')}</div>
                   </div>
-                  {keyOpen && <div style={{ marginTop: 8 }}><ItemTable items={itemRows(keyItemsOf(keyOpen))} t={t} showSupplier /></div>}
-                  <div className="small muted" style={{ marginTop: 6 }}>{lang === 'de' ? 'Nach Artikelname gesucht, auch ohne Warengruppe. Antippen zeigt die Artikel.' : 'Tìm theo tên hàng trên hoá đơn, kể cả dòng chưa có nhóm. Bấm vào một dòng để xem các mặt hàng.'}</div>
+                )
+              })()}
+              {igMissing && <div className="card small muted">{L('Chưa bật được tính năng gom nhóm: cần chạy file SQL gom-mat-hang.sql trong Supabase.', 'Gruppierung noch nicht aktiv: SQL gom-mat-hang.sql in Supabase ausführen.')}</div>}
+              {picked.size > 0 && (
+                <div className="card row between" style={{ position: 'sticky', top: 8, zIndex: 5 }}>
+                  <span>{L(`Đã chọn ${picked.size} mặt hàng`, `${picked.size} Artikel gewählt`)}</span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button className="ghost small" onClick={() => setPicked(new Set())}>✕</button>
+                    <button className="small" disabled={igMissing} onClick={groupPicked}>🔗 {L('Gom thành nhóm', 'Gruppieren')}</button>
+                  </div>
                 </div>
               )}
-              <div className="card"><ItemTable items={itemRows(groupTab.items)} t={t} showSupplier cat={catSel} /></div>
-              {group.noneItems.size > 0 && <div className="card"><b>{t('uncategorized')}</b><div style={{ marginTop: 8 }}>{aiBtn([...group.noneItems.values()])}<ItemTable items={itemRows(group.noneItems)} t={t} showSupplier cat={catSel} /></div></div>}
+              <div className="card"><ItemTable items={itemRows(groupTab.items)} t={t} showSupplier cat={catSel} pick={{ sel: picked, set: setPicked }} /></div>
+              {group.noneItems.size > 0 && <div className="card"><b>{t('uncategorized')}</b><div style={{ marginTop: 8 }}>{aiBtn([...group.noneItems.values()])}<ItemTable items={itemRows(group.noneItems)} t={t} showSupplier cat={catSel} pick={{ sel: picked, set: setPicked }} /></div></div>}
             </>
           )}
         </>}
@@ -453,7 +540,7 @@ export default function Reports() {
 }
 
 type CatSel = { categories: Category[]; lang: string; onChange: (it: Item, cid: string | null) => void }
-function ItemTable({ items: raw, t, showSupplier, cat }: { items: Item[]; t: ReturnType<typeof useT>; showSupplier?: boolean; cat?: CatSel }) {
+function ItemTable({ items: raw, t, showSupplier, cat, pick, onRemove }: { items: Item[]; t: ReturnType<typeof useT>; showSupplier?: boolean; cat?: CatSel; pick?: { sel: Set<string>; set: (s: Set<string>) => void }; onRemove?: (it: Item) => void }) {
   const [sort, setSort] = useState<{ k: 'name' | 'qty' | 'kg' | 'avg' | 'sum'; asc: boolean }>({ k: 'sum', asc: false })
   const tops = cat ? cat.categories.filter((c) => !c.parent_id).sort((a, b) => a.sort - b.sort) : []
   if (!raw.length) return <div className="muted">{t('noData')}</div>
@@ -472,7 +559,10 @@ function ItemTable({ items: raw, t, showSupplier, cat }: { items: Item[]; t: Ret
         <tbody>
           {items.map((i) => (
             <tr key={i.name + i.last} className={cat && !i.cid ? 'no-cat-row' : ''}>
-              <td>{i.name}<div className="small muted">{dmy(i.last)}{showSupplier && ` · ${[...i.suppliers].join(', ')}`}</div>
+              <td>
+                {pick && <input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={pick.sel.has(i.key)} onChange={() => { const n = new Set(pick.sel); if (n.has(i.key)) n.delete(i.key); else n.add(i.key); pick.set(n) }} />}
+                {i.name}{onRemove && <button className="ghost small" style={{ marginLeft: 6, padding: '0 6px' }} title="✕" onClick={() => onRemove(i)}>✕</button>}
+                <div className="small muted">{dmy(i.last)}{showSupplier && ` · ${[...i.suppliers].join(', ')}`}</div>
                 {cat && (
                   <select className={`cat-sel${i.cid ? '' : ' cat-missing'}`} value={i.cid || ''} onChange={(e) => cat.onChange(i, e.target.value || null)}>
                     <option value="">— {t('category')} —</option>
