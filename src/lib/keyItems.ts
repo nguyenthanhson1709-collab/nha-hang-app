@@ -2,11 +2,11 @@
 // Gom mọi dòng hoá đơn theo tên hàng (tiếng Đức/Việt/Anh), quy về kg khi được.
 
 export type KeyLine = { name: string; qty: number | null; unit: string | null; total: number | string }
-export type KeyDef = { k: string; vi: string; de: string; re: RegExp }
+export type KeyDef = { k: string; vi: string; de: string; re: RegExp; not?: RegExp }
 export type KeyRes = { def: KeyDef; sum: number; kg: number; kgSum: number; other: Map<string, number>; lines: number }
 
 export const KEY_ITEMS: KeyDef[] = [
-  { k: 'beef', vi: 'Thịt bò', de: 'Rindfleisch', re: /rind|beef|\bbo\b|\bthit bo\b|\bwagyu\b/ },
+  { k: 'beef', vi: 'Thịt bò', de: 'Rindfleisch', re: /rind|beef|\bbo\b|\bthit bo\b|\bwagyu\b|\br\.\s?\w|hufte|roastbeef|entrecote|rumpsteak|ribeye|rib eye|flank|tafelspitz|brisket|beinscheibe|bavette|\bargent/, not: /schwein|\bschw\b|pute|kalb|lamm|hahnchen|ente\b/ },
   { k: 'chicken', vi: 'Thịt gà', de: 'Hähnchen', re: /hahnchen|haehnchen|\bhuhn|huhner|chicken|poulet|\bga\b|\bthit ga\b|hendl|maispoularde|poularde/ },
   { k: 'tofu', vi: 'Tofu', de: 'Tofu', re: /tofu|\bdau phu\b|\bdau hu\b/ },
   { k: 'salmon', vi: 'Cá hồi (Lachs)', de: 'Lachs', re: /lachs|salmon|salmo salar|\bca hoi\b/ },
@@ -21,7 +21,7 @@ export const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').re
 export function keyOf(name: string): KeyDef | null {
   const n = norm(name)
   if (NOT_MEAT.test(n)) return null
-  return KEY_ITEMS.find((d) => d.re.test(n)) || null
+  return KEY_ITEMS.find((d) => d.re.test(n) && !d.not?.test(n)) || null
 }
 
 /** Số kg của một dòng: đơn vị kg/g, hoặc cỡ gói ghi trong tên ("2kg", "500 g") khi đơn vị là gói/cái. null = không quy được. */
