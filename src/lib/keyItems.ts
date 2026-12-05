@@ -6,7 +6,7 @@ export type KeyDef = { k: string; vi: string; de: string; re: RegExp; not?: RegE
 export type KeyRes = { def: KeyDef; sum: number; kg: number; kgSum: number; other: Map<string, number>; lines: number }
 
 export const KEY_ITEMS: KeyDef[] = [
-  { k: 'beef', vi: 'Thịt bò', de: 'Rindfleisch', re: /rind|beef|\bbo\b|\bthit bo\b|\bwagyu\b|\br\.\s?\w|hufte|roastbeef|entrecote|rumpsteak|ribeye|rib eye|flank|tafelspitz|brisket|beinscheibe|bavette|\bargent/, not: /schwein|\bschw\b|pute|kalb|lamm|hahnchen|ente\b/ },
+  { k: 'beef', vi: 'Thịt bò', de: 'Rindfleisch', re: /rind|beef|\bbo\b|\bthit bo\b|\bwagyu\b|\br\.\s?\w|hufte|roastbeef|entrecote|rumpsteak|ribeye|rib eye|flank|tafelspitz|brisket|beinscheibe|bavette|\bargent/, not: /tamarind|schwein|\bschw\b|pute|kalb|lamm|hahnchen|ente\b/ },
   { k: 'chicken', vi: 'Thịt gà', de: 'Hähnchen', re: /hahnchen|haehnchen|\bhuhn|huhner|chicken|poulet|\bga\b|\bthit ga\b|hendl|maispoularde|poularde/ },
   { k: 'tofu', vi: 'Tofu', de: 'Tofu', re: /tofu|\bdau phu\b|\bdau hu\b/ },
   { k: 'salmon', vi: 'Cá hồi (Lachs)', de: 'Lachs', re: /lachs|salmon|salmo salar|\bca hoi\b/ },
