@@ -14,11 +14,11 @@ import { docsInRange, zbonsInRange } from '../lib/data'
 import { download, reportPdf } from '../lib/pdf'
 import { Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { TileIcon } from '../components/Icons'
-import { keyOf, keyTotals } from '../lib/keyItems'
+import { keyOf, keyTotals, lineKg } from '../lib/keyItems'
 
 type Mode = 'day' | 'month' | 'quarter' | 'year' | 'custom'
 type Tab = 'umsatz' | 'supplier' | 'food' | 'drink' | 'nonfood'
-type Item = { name: string; qty: number; sum: number; n: number; last: string; suppliers: Set<string>; ids: string[]; cid: string | null; unit: string }
+type Item = { name: string; qty: number; sum: number; n: number; last: string; suppliers: Set<string>; ids: string[]; cid: string | null; unit: string; kg: number; kgN: number }
 type DL = NonNullable<Doc['nh_document_lines']>[number]
 
 const TABS: { k: Tab; icon: string; vi: string; de: string }[] = [
@@ -91,7 +91,9 @@ function itemKey(name: string) {
 function addItem(map: Map<string, Item>, l: DL, date: string, supplier: string) {
   const k = itemKey(l.name)
   if (!k) return
-  const it = map.get(k) || { name: l.name.trim(), qty: 0, sum: 0, n: 0, last: '', suppliers: new Set<string>(), ids: [], cid: null, unit: '' }
+  const it = map.get(k) || { name: l.name.trim(), qty: 0, sum: 0, n: 0, last: '', suppliers: new Set<string>(), ids: [], cid: null, unit: '', kg: 0, kgN: 0 }
+  const kg = lineKg({ name: l.name, qty: l.qty ?? null, unit: l.unit ?? null, total: l.total })
+  if (kg != null) { it.kg += kg; it.kgN++ }
   it.qty += Number(l.qty || 1); it.sum += Number(l.total); it.n++
   if (l.id) it.ids.push(l.id)
   if (date >= it.last) { it.last = date; it.cid = l.category_id; if (l.unit) it.unit = l.unit }
@@ -268,9 +270,9 @@ export default function Reports() {
   if (!rid && !profile.is_owner) return null
 
   const tabName = (k: Tab) => { const x = TABS.find((y) => y.k === k)!; return lang === 'de' ? x.de : x.vi }
-  const itemCols = [{ h: 'Artikel', w: 76 }, { h: 'Menge', w: 18, right: true }, { h: 'Ø Preis', w: 22, right: true }, { h: 'Summe', w: 26, right: true }, { h: 'Zuletzt', w: 22 }, { h: 'Käufe', w: 18, right: true }]
+  const itemCols = [{ h: 'Artikel', w: 76 }, { h: 'Menge', w: 18, right: true }, { h: 'kg', w: 16, right: true }, { h: 'Ø Preis', w: 22, right: true }, { h: 'Summe', w: 26, right: true }, { h: 'Zuletzt', w: 22 }, { h: 'Käufe', w: 18, right: true }]
   const itemRows = (m: Map<string, Item>) => [...m.values()].sort((a, b) => b.sum - a.sum)
-  const itemAoa = (m: Map<string, Item>) => itemRows(m).map((i) => [i.name, `${qtyFmt(i.qty)}${i.unit ? ' ' + i.unit : ''}`, `${eur(i.sum / (i.qty || 1))}${i.unit ? '/' + i.unit : ''}`, eur(i.sum), dmy(i.last), String(i.n)])
+  const itemAoa = (m: Map<string, Item>) => itemRows(m).map((i) => [i.name, `${qtyFmt(i.qty)}${i.unit ? ' ' + i.unit : ''}`, i.kgN ? qtyFmt(i.kg) : '', `${eur(i.sum / (i.qty || 1))}${i.unit ? '/' + i.unit : ''}`, eur(i.sum), dmy(i.last), String(i.n)])
   const umsatzLabel = (k: string) => (umsatz.byDay ? dmy(k) : monthLabel(k))
 
   function sections(): Parameters<typeof reportPdf>[3] {
@@ -282,7 +284,7 @@ export default function Reports() {
       const list = sup ? suppliers.filter(([k]) => k === sup) : suppliers
       return [
         ...(sup ? [] : [{ title: 'Lieferanten', cols: [{ h: 'Lieferant', w: 110 }, { h: 'Belege', w: 36, right: true }, { h: 'Brutto', w: 36, right: true }], rows: suppliers.map(([k, v]) => [k, String(v.n), eur(v.sum)]) }]),
-        ...list.map(([k, v]) => ({ title: `Artikel: ${k}`, cols: itemCols, rows: itemAoa(v.items), foot: ['Summe', '', '', eur(v.sum), '', ''] })),
+        ...list.map(([k, v]) => ({ title: `Artikel: ${k}`, cols: itemCols, rows: itemAoa(v.items), foot: ['Summe', '', '', '', eur(v.sum), '', ''] })),
       ]
     }
     if (tab === 'food' || tab === 'drink' || tab === 'nonfood') {
@@ -451,13 +453,22 @@ export default function Reports() {
 }
 
 type CatSel = { categories: Category[]; lang: string; onChange: (it: Item, cid: string | null) => void }
-function ItemTable({ items, t, showSupplier, cat }: { items: Item[]; t: ReturnType<typeof useT>; showSupplier?: boolean; cat?: CatSel }) {
+function ItemTable({ items: raw, t, showSupplier, cat }: { items: Item[]; t: ReturnType<typeof useT>; showSupplier?: boolean; cat?: CatSel }) {
+  const [sort, setSort] = useState<{ k: 'name' | 'qty' | 'kg' | 'avg' | 'sum'; asc: boolean }>({ k: 'sum', asc: false })
   const tops = cat ? cat.categories.filter((c) => !c.parent_id).sort((a, b) => a.sort - b.sort) : []
-  if (!items.length) return <div className="muted">{t('noData')}</div>
+  if (!raw.length) return <div className="muted">{t('noData')}</div>
+  const val = (i: Item) => (sort.k === 'name' ? i.name.toLowerCase() : sort.k === 'qty' ? i.qty : sort.k === 'kg' ? (i.kgN ? i.kg : -1) : sort.k === 'avg' ? i.sum / (i.qty || 1) : i.sum)
+  const items = [...raw].sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : 0; return sort.asc ? c : -c })
+  const kgTotal = raw.reduce((s, i) => s + i.kg, 0)
+  const th = (k: typeof sort.k, label: string, num = true) => (
+    <th className={num ? 'num' : ''} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} onClick={() => setSort({ k, asc: sort.k === k ? !sort.asc : k === 'name' })}>
+      {label}{sort.k === k ? (sort.asc ? ' ▲' : ' ▼') : ''}
+    </th>
+  )
   return (
     <div className="tbl-wrap">
       <table>
-        <thead><tr><th>{t('item')}</th><th className="num">{t('qty')}</th><th className="num">Ø €/{t('unitShort')}</th><th className="num">{t('total')}</th></tr></thead>
+        <thead><tr>{th('name', t('item'), false)}{th('qty', t('qty'))}{th('kg', 'KG')}{th('avg', `Ø €/${t('unitShort')}`)}{th('sum', t('total'))}</tr></thead>
         <tbody>
           {items.map((i) => (
             <tr key={i.name + i.last} className={cat && !i.cid ? 'no-cat-row' : ''}>
@@ -474,12 +485,15 @@ function ItemTable({ items, t, showSupplier, cat }: { items: Item[]; t: ReturnTy
                 )}
               </td>
               <td className="num" style={{ whiteSpace: 'nowrap' }}>{qtyFmt(i.qty)}{i.unit && <span className="muted"> {i.unit}</span>}</td>
+              <td className="num" style={{ whiteSpace: 'nowrap' }} title={i.kgN && i.kgN < i.n ? `${i.kgN}/${i.n}` : undefined}>{i.kgN ? <b>{qtyFmt(i.kg)}</b> : <span className="muted">—</span>}{i.kgN > 0 && i.kgN < i.n && <span className="muted">*</span>}</td>
               <td className="num" style={{ whiteSpace: 'nowrap' }}>{eur(i.sum / (i.qty || 1), false)}{i.unit && <span className="muted">/{i.unit}</span>}</td>
               <td className="num"><b>{eur(i.sum, false)}</b></td>
             </tr>
           ))}
         </tbody>
+        {kgTotal > 0 && <tfoot><tr><td colSpan={2} className="small muted">KG: {t('total')}</td><td className="num"><b>{qtyFmt(kgTotal)}</b></td><td colSpan={2} /></tr></tfoot>}
       </table>
+      {items.some((i) => i.kgN > 0 && i.kgN < i.n) && <div className="small muted" style={{ marginTop: 4 }}>* {t('kgPartial')}</div>}
     </div>
   )
 }
