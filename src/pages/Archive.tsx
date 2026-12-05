@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { dropProps } from '../lib/drop'
-import { supabase, errMsg, type Doc, type ZBon } from '../lib/supabase'
+import { supabase, errMsg, type Doc, type PayMethod, type ZBon } from '../lib/supabase'
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
@@ -178,6 +178,31 @@ export default function Archive() {
     setFound((fs) => fs && fs.filter((x) => !gone.has(x.id)))
     setSel(new Set()); setPick(false)
     toast(lastErr ? `${t('deleted')}: ${ok}/${list.length} · ${errMsg(lastErr)}` : `${t('deleted')}: ${ok}`)
+  }
+  // Đổi cách thanh toán cho mọi chứng từ đã chọn (người dùng yêu cầu 05.12.2026): thay toàn bộ phần thanh toán bằng 1 dòng
+  const PAY_L: Record<PayMethod, [string, string]> = { cash: ['Tiền mặt', 'Bar'], card: ['Thẻ', 'Karte'], transfer: ['Chuyển khoản', 'Überweisung'] }
+  const payPicked = async (method: PayMethod) => {
+    const list = docs.concat(found || []).filter((d, i, a) => sel.has(d.id) && a.findIndex((x) => x.id === d.id) === i)
+      .filter((d) => { const p = d.nh_document_payments || []; return !(p.length === 1 && p[0].method === method) })
+    const L2 = (x: [string, string]) => (lang === 'de' ? x[1] : x[0])
+    if (!list.length) { toast(lang === 'de' ? 'Bereits so erfasst' : 'Các hoá đơn đã chọn đã là cách thanh toán này'); return }
+    const mixed = list.filter((d) => (d.nh_document_payments || []).length > 1).length
+    if (!confirm(lang === 'de'
+      ? `${list.length} Belege auf „${L2(PAY_L[method])}" umstellen?${mixed ? `\n${mixed} davon sind gemischt bezahlt und werden komplett umgestellt.` : ''}`
+      : `Đổi ${list.length} hoá đơn sang "${L2(PAY_L[method])}"?${mixed ? `\n${mixed} hoá đơn đang trả kết hợp sẽ đổi toàn bộ.` : ''}`)) return
+    let ok = 0; let lastErr: unknown = null
+    for (const d of list) {
+      setDelBusy(`${ok + 1}/${list.length}`)
+      try {
+        const { error: e1 } = await supabase.from('nh_document_payments').delete().eq('document_id', d.id)
+        if (e1) throw e1
+        const { error: e2 } = await supabase.from('nh_document_payments').insert({ document_id: d.id, method, amount: Math.abs(Number(d.gross) || 0) })
+        if (e2) throw e2
+        ok++
+      } catch (e) { lastErr = e }
+    }
+    setDelBusy(''); setSel(new Set()); setPick(false); setTick((x) => x + 1)
+    toast(`✓ ${ok}/${list.length}${lastErr ? ` · ${errMsg(lastErr)}` : ''}`)
   }
 
   if (!r || !m) return null
@@ -392,6 +417,10 @@ export default function Archive() {
               </label>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                 {dupVisible.length > 0 && <button className="ghost small" disabled={!!delBusy} onClick={pickDups}>⧉ {t('pickDups', { n: String(dupVisible.length) })}</button>}
+                <select className="small" style={{ width: 'auto' }} disabled={!picked.length || !!delBusy} value="" onChange={(e) => { const v = e.target.value as PayMethod; e.target.value = ''; if (v) payPicked(v) }}>
+                  <option value="">💳 {lang === 'de' ? 'Zahlungsart ändern' : 'Đổi thanh toán'}{picked.length ? ` (${picked.length})` : ''}</option>
+                  {(['cash', 'card', 'transfer'] as PayMethod[]).map((x) => <option key={x} value={x}>{lang === 'de' ? PAY_L[x][1] : PAY_L[x][0]}</option>)}
+                </select>
                 <button className="danger small" disabled={!picked.length || !!delBusy} onClick={delPicked}>🗑 {delBusy ? `… ${delBusy}` : t('delN', { n: String(picked.length) })}</button>
                 <button className="ghost small" disabled={!!delBusy} onClick={() => { setPick(false); setSel(new Set()) }}>{t('cancel')}</button>
               </div>
