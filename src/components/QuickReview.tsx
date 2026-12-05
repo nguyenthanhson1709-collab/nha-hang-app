@@ -10,7 +10,7 @@ import { deleteDoc } from '../lib/data'
 import { PayTag, toast } from './ui'
 
 const P: Record<string, [string, string]> = {
-  date: ['ngày', 'Datum'], supplier: ['nhà cung cấp', 'Lieferant'], invoice_no: ['số HĐ', 'Rechnungsnr.'], gross: ['số tiền', 'Betrag'],
+  date: ['ngày', 'Datum'], old: ['HĐ cũ', 'alter Beleg'], supplier: ['nhà cung cấp', 'Lieferant'], invoice_no: ['số HĐ', 'Rechnungsnr.'], gross: ['số tiền', 'Betrag'],
   payment: ['cách trả', 'Zahlart'], tax_id: ['mã số thuế', 'USt-IdNr'], taxes: ['thuế', 'MwSt'], tax_row: ['thuế lệch', 'MwSt-Abweichung'],
   tax_rate: ['% thuế lệch', 'Steuersatz'], tax_sum: ['tổng thuế lệch', 'Summe MwSt'], lines: ['dòng hàng', 'Positionen'], lines_sum: ['tổng dòng lệch', 'Summe Positionen'],
 }
@@ -23,6 +23,9 @@ function check(d: Doc) {
   const pay = d.nh_document_payments || []
   const problems = autoProblems({ doc_date: d.doc_date, supplier: d.supplier, invoice_no: d.invoice_no, seller_tax_id: d.seller_tax_id, gross: Number(d.gross), taxes, payment: null, lines },
     pay.length ? pay[0].method : null)
+  // Hoá đơn cũ (> 400 ngày, nhập sổ tháng trước) không phải lỗi: chỉ ghi chú "HĐ cũ", vẫn duyệt nhanh được
+  const i = problems.indexOf('date')
+  if (i >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(d.doc_date || '') && d.doc_date <= new Date().toISOString().slice(0, 10)) problems.splice(i, 1)
   return { lines, problems, canApprove: pay.length > 0 && !!d.doc_date && Number(d.gross) > 0, guess: pay.length ? null : aiPayment(d.ocr_text) }
 }
 
@@ -39,6 +42,7 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
   const [gone, setGone] = useState<Set<string>>(new Set())
   const rows = useMemo(() => docs.filter((d) => !gone.has(d.id)).map((d) => ({ d, ...check(d) })), [docs, gone])
   const clean = rows.filter((x) => x.canApprove && !x.problems.length)
+  const old = (d: Doc) => d.doc_date < new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const picked = rows.filter((x) => sel.has(x.d.id))
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
@@ -81,6 +85,15 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
     try { await approve(x) } catch (e) { toast(errMsg(e)) }
     setBusy(null); onDone()
   }
+  // Duyệt nhanh các hoá đơn đã chọn (người dùng yêu cầu 05.12.2026)
+  async function approvePicked() {
+    const ok = picked.filter((x) => x.canApprove), warn = ok.filter((x) => x.problems.length).length, skip = picked.length - ok.length
+    if (!ok.length) { toast(t('noPayment')); return }
+    if (!confirm(`${t('quickAllConfirm', { n: String(ok.length) }).replace(/ không có lỗi| fehlerfreie/, '')}${warn ? `\n⚠ ${warn} × ${lang === 'de' ? 'mit Hinweis' : 'có cảnh báo'}` : ''}${skip ? `\n${skip} × ${t('noPayment')}` : ''}`)) return
+    setBusy('pick'); let n = 0
+    try { for (const x of ok) { await approve(x); n++ } toast(`✓ ${n}`) } catch (e) { toast(`✓ ${n} · ${errMsg(e)}`) }
+    setSel(new Set()); setBusy(null); onDone()
+  }
   async function all() {
     if (!confirm(t('quickAllConfirm', { n: String(clean.length) }))) return
     setBusy('all')
@@ -108,6 +121,7 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
                   </button>
                 ))}
               </div>
+              <button className="primary block" disabled={!!busy} style={{ marginTop: 8 }} onClick={approvePicked}>✓ {busy === 'pick' ? '…' : `${t('quickOk')} ${picked.length}`}</button>
               <button className="danger small" disabled={!!busy} style={{ marginTop: 8 }} onClick={delPicked}>🗑 {busy === 'del' ? '…' : t('delN', { n: String(picked.length) })}</button>
             </>
           )}
@@ -126,7 +140,7 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
               {(() => { const n = (x.d.nh_document_lines || []).filter((l) => !l.category_id).length; return n > 0 && <div style={{ marginTop: 4 }}><span className="tag err">{n} {t('noCat')}</span></div> })()}
               {x.problems.length > 0
                 ? <div style={{ marginTop: 4 }}>{x.problems.map((p) => <span key={p} className="tag warn" style={{ marginRight: 4 }}>{P[p]?.[lang === 'de' ? 1 : 0] || p}</span>)}</div>
-                : <div style={{ marginTop: 4 }}><span className="tag">✓ OK</span></div>}
+                : <div style={{ marginTop: 4 }}><span className="tag">✓ OK</span>{old(x.d) && <span className="tag" style={{ marginLeft: 4 }}>{P.old[lang === 'de' ? 1 : 0]}</span>}</div>}
             </Link>
             <div className="right" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
               <div className="num">{eur(x.d.gross)}</div>
