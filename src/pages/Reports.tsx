@@ -217,20 +217,24 @@ export default function Reports() {
     setIgMissing(false); setIgroups((data || []) as IGroup[])
   })
   useEffect(() => { loadGroups() }, [])
+  const userGroups = igroups.filter((g) => !g.name.startsWith('~'))
   const [keyOpen, setKeyOpen] = useState<string | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const groupRows = (src: Map<string, Item>[], withKeys: boolean): GRow[] => {
     const all = new Map<string, Item>()
     for (const m of src) for (const [k, it] of m) { const o = all.get(k); if (!o) all.set(k, it); else all.set(k, { ...o, qty: o.qty + it.qty, sum: o.sum + it.sum, n: o.n + it.n, kg: o.kg + it.kg, kgN: o.kgN + it.kgN, kgSum: o.kgSum + it.kgSum, ids: [...o.ids, ...it.ids], suppliers: new Set([...o.suppliers, ...it.suppliers]) }) }
     const owner = new Map<string, string>()
-    for (const g of igroups) for (const m of g.members) owner.set(m, g.id)
+    for (const g of userGroups) for (const m of g.members) owner.set(m, g.id)
+    // Mặt hàng bị loại khỏi nhóm tự nhận (vd "Tamarinde" bị nhận nhầm là bò): lưu ở dòng tên "~beef"
+    const excl = new Set(igroups.filter((g) => g.name.startsWith('~')).flatMap((g) => g.members.map((m) => g.name.slice(1) + '|' + m)))
     const rows: GRow[] = [
-      ...igroups.map((g) => ({ id: g.id, label: g.name, custom: true })),
+      ...userGroups.map((g) => ({ id: g.id, label: g.name, custom: true })),
       ...(withKeys ? KEY_ITEMS.map((d) => ({ id: 'key:' + d.k, label: lang === 'de' ? d.de : d.vi, custom: false })) : []),
     ].map((r) => ({ ...r, items: [] as Item[], sum: 0, kg: 0, kgSum: 0, other: new Map<string, number>() }))
     const byId = new Map(rows.map((r) => [r.id, r]))
     for (const [k, it] of all) {
-      const gid = owner.get(k) || (withKeys ? (keyOf(it.name) ? 'key:' + keyOf(it.name)!.k : null) : null)
+      const kd = withKeys ? keyOf(it.name) : null
+      const gid = owner.get(k) || (kd && !excl.has(kd.k + '|' + k) ? 'key:' + kd.k : null)
       const r = gid ? byId.get(gid) : null
       if (!r) continue
       r.items.push(it); r.sum += it.sum; r.kg += it.kg; r.kgSum += it.kgSum
@@ -242,7 +246,7 @@ export default function Reports() {
   const L = (vi: string, de: string) => (lang === 'de' ? de : vi)
   async function groupPicked() {
     if (!picked.size) return
-    const names = igroups.map((g) => g.name).join(', ')
+    const names = userGroups.map((g) => g.name).join(', ')
     const name = prompt(L(`Tên nhóm cho ${picked.size} mặt hàng${names ? ` (gõ tên có sẵn để thêm vào: ${names})` : ''}`, `Gruppenname für ${picked.size} Artikel${names ? ` (vorhandenen Namen eingeben zum Hinzufügen: ${names})` : ''}`))?.trim()
     if (!name) return
     try {
@@ -262,6 +266,15 @@ export default function Reports() {
     } catch (e) { toast(errMsg(e)) }
   }
   async function ungroup(g: GRow, key: string) {
+    if (!g.custom) {
+      // Nhóm tự nhận theo tên: ghi mặt hàng vào danh sách loại trừ
+      const nm = '~' + g.id.slice(4), ex = igroups.find((x) => x.name === nm)
+      const { error } = ex
+        ? await supabase.from('nh_item_groups').update({ members: [...new Set([...ex.members, key])], updated_at: new Date().toISOString() }).eq('id', ex.id)
+        : await supabase.from('nh_item_groups').insert({ name: nm, members: [key] })
+      if (error) toast(errMsg(error)); else loadGroups()
+      return
+    }
     const cur = igroups.find((x) => x.id === g.id); if (!cur) return
     const { error } = await supabase.from('nh_item_groups').update({ members: cur.members.filter((m) => m !== key), updated_at: new Date().toISOString() }).eq('id', g.id)
     if (error) toast(errMsg(error)); else loadGroups()
@@ -511,11 +524,11 @@ export default function Reports() {
                               <button className="ghost small" onClick={() => delGroup(g)}>🗑 {L('Xoá nhóm', 'Gruppe löschen')}</button>
                             </div>
                           )}
-                          <ItemTable items={[...g.items].sort((a, b) => b.sum - a.sum)} t={t} showSupplier onRemove={g.custom ? (it) => ungroup(g, it.key) : undefined} />
+                          <ItemTable items={[...g.items].sort((a, b) => b.sum - a.sum)} t={t} showSupplier onRemove={igMissing ? undefined : (it) => ungroup(g, it.key)} />
                         </div>
                       )
                     })()}
-                    <div className="small muted" style={{ marginTop: 6 }}>{L('Gom thêm: tích ô ☐ trước các mặt hàng ở bảng dưới rồi bấm "Gom thành nhóm". 5 nhóm bò, gà, tofu, Lachs, Tuna tự tìm theo tên hàng.', 'Weitere gruppieren: Artikel unten ankreuzen und „Gruppieren" tippen. Rind, Hähnchen, Tofu, Lachs, Thunfisch werden automatisch nach Namen erkannt.')}</div>
+                    <div className="small muted" style={{ marginTop: 6 }}>{L('Gom thêm: tích ô ☐ trước các mặt hàng ở bảng dưới rồi bấm "Gom thành nhóm". 5 nhóm bò, gà, tofu, Lachs, Tuna tự tìm theo tên hàng; mặt hàng nào bị gom nhầm thì mở nhóm và bấm "✕ Loại khỏi nhóm".', 'Weitere gruppieren: Artikel unten ankreuzen und „Gruppieren" tippen. Rind, Hähnchen, Tofu, Lachs, Thunfisch werden automatisch nach Namen erkannt; falsch erkannte Artikel mit „✕ Entfernen" ausschließen.')}</div>
                   </div>
                 )
               })()}
@@ -561,7 +574,7 @@ function ItemTable({ items: raw, t, showSupplier, cat, pick, onRemove }: { items
             <tr key={i.name + i.last} className={cat && !i.cid ? 'no-cat-row' : ''}>
               <td>
                 {pick && <input type="checkbox" style={{ width: 'auto', marginRight: 6 }} checked={pick.sel.has(i.key)} onChange={() => { const n = new Set(pick.sel); if (n.has(i.key)) n.delete(i.key); else n.add(i.key); pick.set(n) }} />}
-                {i.name}{onRemove && <button className="ghost small" style={{ marginLeft: 6, padding: '0 6px' }} title="✕" onClick={() => onRemove(i)}>✕</button>}
+                {i.name}{onRemove && <button className="ghost small" style={{ marginLeft: 6, padding: '0 8px' }} title={t('kgRemove')} onClick={() => onRemove(i)}>✕ {t('kgRemove')}</button>}
                 <div className="small muted">{dmy(i.last)}{showSupplier && ` · ${[...i.suppliers].join(', ')}`}</div>
                 {cat && (
                   <select className={`cat-sel${i.cid ? '' : ' cat-missing'}`} value={i.cid || ''} onChange={(e) => cat.onChange(i, e.target.value || null)}>
