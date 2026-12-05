@@ -4,6 +4,7 @@ import { Spinner, toast } from '../../components/ui'
 import { costPct, fmtEur, fmtPct, recipeAllergens, recipeCost, type Recipe, type Status } from '../rc'
 import { refreshPrices, usePhotoUrls, useRc } from '../api'
 import { AllergenChips, RcShell, StatusBadge, useL, useRcPerm } from '../ui'
+import { ImportMenu } from '../ImportMenu'
 
 export default function Recipes() {
   const { rid } = useParams()
@@ -17,6 +18,7 @@ export default function Recipes() {
   const [st, setSt] = useState<Status | 'all'>('all')
   const [kind, setKind] = useState<'dish' | 'base'>(sp.get('k') === 'base' ? 'base' : 'dish')
   const [chain, setChain] = useState(false)
+  const [imp, setImp] = useState(false)
   const showCost = perm.manager
 
   // Mở trang: cập nhật giá nguyên liệu từ hoá đơn mới nhất
@@ -50,8 +52,10 @@ export default function Recipes() {
 
   return (
     <RcShell>
+      {imp && <ImportMenu rid={rid!} existing={s.list} onClose={() => setImp(false)} onDone={() => { setImp(false); reload() }} />}
       <div className="rc-toolbar">
         <input className="grow" placeholder={L('Tìm món…', 'Gericht suchen…')} value={q} onChange={(e) => setQ(e.target.value)} />
+        {perm.manager && kind === 'dish' && <button onClick={() => setImp(true)}>⬇ {L('Nhập món từ thực đơn', 'Aus Speisekarte')}</button>}
         {perm.anyManager && <button className="primary" onClick={() => nav(`/r/${rid}/rc/new${kind === 'base' ? '?k=base' : ''}${concept ? `${kind === 'base' ? '&' : '?'}c=${concept}` : ''}`)}>+ {kind === 'base' ? L('Công thức nền', 'Grundrezept') : L('Món mới', 'Neues Gericht')}</button>}
       </div>
       <div className="rc-chips">
@@ -107,6 +111,7 @@ export default function Recipes() {
       {!rows.length && (
         <div className="rc-empty">
           <p>{L('Chưa có món nào.', 'Noch keine Gerichte.')}</p>
+          {perm.manager && kind === 'dish' && <button className="primary" style={{ marginBottom: 8 }} onClick={() => setImp(true)}>⬇ {L('Nhập món từ thực đơn (Viết hoá đơn)', 'Gerichte aus Speisekarte übernehmen')}</button>}
           {perm.anyManager && <p className="muted small">{L('Bắt đầu bằng "Nguyên liệu & giá" (nối với hoá đơn đã scan để tự tính giá vốn), rồi tạo món.', 'Beginnen Sie mit „Zutaten & Preise" (mit gescannten Rechnungen verknüpfen), dann Gerichte anlegen.')}</p>}
         </div>
       )}
