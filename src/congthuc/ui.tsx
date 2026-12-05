@@ -35,7 +35,7 @@ export function RcShell({ title, children, back, tabs = true, right }: { title?:
   const items: [string, string][] = [
     [base, L('Món ăn', 'Gerichte')],
     [`${base}/concepts`, 'Concepts'],
-    ...(anyManager ? [[`${base}/ing`, L('Nguyên liệu & giá', 'Zutaten & Preise')] as [string, string]] : []),
+    ...(anyManager ? [[`${base}/ing`, L('Nguyên liệu & giá', 'Zutaten & Preise')] as [string, string], [`${base}/usage`, L('Nhập → số suất', 'Einkauf → Portionen')] as [string, string]] : []),
   ]
   return (
     <>

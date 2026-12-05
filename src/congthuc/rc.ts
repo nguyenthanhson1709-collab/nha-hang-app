@@ -179,3 +179,40 @@ export function usedIn(id: string, d: Data): Recipe[] {
   for (const [rid, items] of d.items) if (items.some((i) => i.ingredient_id === id || i.sub_recipe_id === id)) { const r = d.recipes.get(rid); if (r) out.push(r) }
   return out
 }
+
+/** Lượng nguyên liệu (đơn vị gốc g/ml/cái, đã tính hao hụt sơ chế) cho CẢ công thức, kể cả qua công thức nền.
+ *  Dùng để tính: nhập 30 kg bò thì đủ bao nhiêu suất. */
+export function ingUse(r: Recipe, d: Data, f = 1, out: Map<string, number> = new Map(), seen: Set<string> = new Set()): Map<string, number> {
+  if (seen.has(r.id)) return out
+  const next = new Set(seen).add(r.id)
+  for (const it of d.items.get(r.id) || []) {
+    const b = toBase(Number(it.qty) || 0, it.unit)
+    if (it.ingredient_id) {
+      const i = d.ings.get(it.ingredient_id)
+      if (!i || !sameFamily(b.u, i.unit)) continue
+      out.set(i.id, (out.get(i.id) || 0) + b.q * f / ((Number(i.yield_pct) || 100) / 100))
+    } else if (it.sub_recipe_id) {
+      const sub = d.recipes.get(it.sub_recipe_id)
+      if (!sub) continue
+      const sf = b.u === 'portion' ? b.q / (Number(sub.portions) || 1)
+        : sub.yield_qty && sub.yield_unit && sameFamily(b.u, sub.yield_unit) ? b.q / Number(sub.yield_qty) : null
+      if (sf != null) ingUse(sub, d, f * sf, out, next)
+    }
+  }
+  return out
+}
+/** Lượng mỗi nguyên liệu cho 1 suất của món */
+export function ingPerPortion(r: Recipe, d: Data): Map<string, number> {
+  const m = ingUse(r, d)
+  const p = Number(r.portions) || 1
+  for (const [k, v] of m) m.set(k, v / p)
+  return m
+}
+
+/** Dòng hàng hoá đơn có khớp nguyên liệu không (giống nh_rc_match trên máy chủ: * = bất kỳ) */
+export function lineMatches(i: Pick<Ingredient, 'match_name' | 'match_supplier'>, name: string, supplier: string | null): boolean {
+  if (!i.match_name) return false
+  const esc = i.match_name.toLowerCase().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+  if (!new RegExp(`^${esc}$`, 's').test((name || '').toLowerCase())) return false
+  return !i.match_supplier || (supplier || '').toLowerCase().includes(i.match_supplier.toLowerCase())
+}

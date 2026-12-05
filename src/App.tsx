@@ -39,6 +39,7 @@ import RcRecipeView from './congthuc/pages/RecipeView'
 import RcRecipeEditor from './congthuc/pages/RecipeEditor'
 import RcIngredients from './congthuc/pages/Ingredients'
 import RcConcepts from './congthuc/pages/Concepts'
+import RcUsage from './congthuc/pages/Usage'
 import Assistant from './components/Assistant'
 import SignRemote from './pages/SignRemote'
 import { JobBar } from './components/JobBar'
@@ -139,6 +140,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="/r/:rid/bk/*" element={<RestLayout><BkApp /></RestLayout>} />
           <Route path="/r/:rid/rc" element={<RestLayout><RcRecipes /></RestLayout>} />
           <Route path="/r/:rid/rc/concepts" element={<RestLayout><RcConcepts /></RestLayout>} />
+          <Route path="/r/:rid/rc/usage" element={<RestLayout><RcUsage /></RestLayout>} />
           <Route path="/r/:rid/rc/ing" element={<RestLayout><RcIngredients /></RestLayout>} />
           <Route path="/r/:rid/rc/new" element={<RestLayout><RcRecipeEditor key="new" /></RestLayout>} />
           <Route path="/r/:rid/rc/:id" element={<RestLayout><RcRecipeView /></RestLayout>} />

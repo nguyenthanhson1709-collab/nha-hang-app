@@ -1,5 +1,5 @@
 // Tính giá vốn / dị ứng / quy cách gói. npx tsx tests/recipe-cost.mts
-import { costPct, guessPack, recipeAllergens, recipeCost, scaleQty, type Data, type Ingredient, type Item, type Recipe } from '../src/congthuc/rc'
+import { costPct, guessPack, ingPerPortion, lineMatches, recipeAllergens, recipeCost, scaleQty, type Data, type Ingredient, type Item, type Recipe } from '../src/congthuc/rc'
 
 let fails = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '✓' : '✗'} ${m}`); if (!c) fails++ }
@@ -43,6 +43,15 @@ ok(JSON.stringify(guessPack('Coca Cola 24x0,33l', 'Kiste')) === '{"size":7920,"u
 ok(JSON.stringify(guessPack('Rinderhuefte', 'kg')) === '{"size":1000,"unit":"g"}', 'Đoán gói: đơn vị kg = 1000 g')
 const s = scaleQty(180, 'g', 10)
 ok(s.unit === 'kg' && near(s.qty, 1.8), 'Nhân 10 phần: 180 g -> 1,8 kg')
+
+// Nhập → số suất
+const pp = ingPerPortion(recipes[1], d)
+ok(near(pp.get('bo')!, 100), 'Phở: 100 g bò / suất')
+ok(near(pp.get('hanh')!, 25), 'Hành 20 g, dùng được 80 % -> mua 25 g / suất')
+ok(near(pp.get('xuong')!, 200), 'Qua nước dùng: 500 ml / 5000 ml × 2 kg xương = 200 g')
+ok(Math.floor(30000 / pp.get('bo')!) === 300, 'Nhập 30 kg bò -> 300 suất phở')
+ok(lineMatches({ match_name: 'Rinder*', match_supplier: 'Metro' }, 'Rinderhüfte 5kg', 'METRO Berlin'), 'Nối "Rinder*" với dòng Rinderhüfte của Metro')
+ok(!lineMatches({ match_name: 'Rinder*', match_supplier: null }, 'Schweinebauch', null), 'Không nối nhầm dòng khác')
 
 console.log(fails ? `\n${fails} lỗi` : '\nTất cả đạt')
 process.exit(fails ? 1 : 0)
