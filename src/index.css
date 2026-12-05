@@ -808,3 +808,8 @@ button.st-tr:hover { background: color-mix(in srgb, var(--brand) 6%, transparent
 .jobbar .jb-ic { font-size: 1.2rem; font-weight: 700; flex: none; }
 .jobbar > span:nth-child(2) { flex: 1; min-width: 0; }
 .jobbar button { flex: none; min-height: 32px; padding: 0 10px; }
+.jobbar.warn { background: #3a1f12; border: 1px solid #E08A5A; color: #F5D3BF; }
+.jobbar .link { background: none; border: 0; padding: 0; min-height: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+.jobbar .jb-list { max-height: 40vh; overflow-y: auto; margin-top: 6px; font-size: .8rem; display: grid; gap: 2px; }
+.jobbar .jb-list .bad { color: #FFB49A; font-weight: 600; }
+.jobbar { align-items: flex-start; }

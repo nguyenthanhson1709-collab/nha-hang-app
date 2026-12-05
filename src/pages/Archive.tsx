@@ -6,7 +6,7 @@ import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
 import { fillFromMemory } from '../lib/categorize'
-import { jobEnd, jobNote, jobStart, jobText } from '../lib/jobs'
+import { jobEnd, jobItem, jobNote, jobStart, jobText } from '../lib/jobs'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
 import { download, filesPdf, folderFiles, folderPdf, scansPdf, uploadedPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
 import PdfSheet from '../components/PdfSheet'
@@ -243,6 +243,8 @@ export default function Archive() {
     try {
       const res = await bulkUpload({ rid: rid!, file, folder: f, period, categories, onProgress: (s) => { setBusy(s); jobText(`${file.name} ${s}`) } })
       const ok = res.added.filter((x) => x.ok).length
+      for (const x of res.added) jobItem(true, `${file.name} ${x.pages}: ${x.supplier || '—'} · ${eur(x.gross)}${x.ok ? '' : ` (${t('toReview')})`}`)
+      for (const x of res.skipped) jobItem(false, `${file.name} ${x.pages}: ${x.supplier || '—'}${x.gross ? ` · ${eur(x.gross)}` : ''} – ${x.why === 'dup' ? t('dupShort') : x.why === 'bank' ? 'Kontoauszug' : x.why === 'AI' ? t('bulkUnread') : x.why}`)
       jobNote(`${file.name}: ${t('bulkAdded', { n: String(res.added.length) })} (${t('autoOk')}: ${ok}${res.added.length - ok ? ` · ${t('toReview')}: ${res.added.length - ok}` : ''})${res.skipped.length ? ` · ${t('bulkSkipped', { n: String(res.skipped.length) })}` : ''}`)
       setBulk(res); setTick((x) => x + 1); reload()
     } catch (e) { fail(e); jobNote(`⚠ ${file.name}: ${errMsg(e)}`) }
@@ -254,6 +256,8 @@ export default function Archive() {
     setZb(null); setBusy('…'); jobStart()
     try {
       const res = await bulkZbon({ rid: rid!, files, onProgress: (s) => { setBusy(s); jobText(`Z-Bon ${s}`) } })
+      for (const x of res.added) jobItem(true, `Z-Bon ${dmy(x.date)} · ${eur(x.total)} (${x.src})`)
+      for (const x of res.skipped) jobItem(false, `Z-Bon ${x.src}${x.date ? ` ${dmy(x.date)}` : ''} – ${x.why === 'dup' ? t('zDup') : x.why === 'AI' ? t('bulkUnread') : x.why}`)
       jobNote(`Z-Bon: ${t('zAdded', { n: String(res.added.length) })}${res.skipped.length ? ` · ${t('bulkSkipped', { n: String(res.skipped.length) })}` : ''}`)
       setZb(res); setTick((x) => x + 1)
     } catch (e) { fail(e); jobNote(`⚠ Z-Bon: ${errMsg(e)}`) }

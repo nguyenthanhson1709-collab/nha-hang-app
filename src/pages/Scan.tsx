@@ -13,7 +13,7 @@ import { Top, toast, useRestaurant } from '../components/ui'
 import Scanner, { type ScannedPage } from '../components/Scanner'
 import { aiReadInvoice, aiReadZbonFull, lastAiError, saveZReport } from '../lib/ai'
 import { autoProblems } from '../lib/autocheck'
-import { jobEnd, jobNote, jobs, jobStart, jobText } from '../lib/jobs'
+import { jobEnd, jobItem, jobNote, jobs, jobStart, jobText } from '../lib/jobs'
 
 type Kind = 'purchase' | 'zbon' | 'sales'
 interface Page { blob: Blob; name: string; type: string; preview: string; blurry: boolean; key?: string }
@@ -158,8 +158,12 @@ export default function Scan() {
         let ok = 0, dup = 0, err = '', bank = 0
         await eachParallel(groups, async (g) => {
           let b = false
-          try { if (await saveInvoice(rr, g, { manage: false, pay: null, categories, known, onBank: () => { b = true; bank++ } })) ok++; else if (!b) dup++ }
-          catch (e) { err = errMsg(e) }
+          const lb = g.pages || ps.map((p) => p.name).slice(0, 3).join(', ')
+          try {
+            const res = await saveInvoice(rr, g, { manage: false, pay: null, categories, known, onBank: () => { b = true; bank++ } })
+            if (res) { ok++; jobItem(true, `${lb}: ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €`) }
+            else if (!b) { dup++; jobItem(false, `${lb}: ${tt('duplicate')}`) } else jobItem(false, `${lb}: Kontoauszug`)
+          } catch (e) { err = errMsg(e); jobItem(false, `${lb}: ${err}`) }
         })
         const msg = `${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${(lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua')}` : ''}${err ? ` · ${err}` : ''}`
         toast(msg); jobNote(msg)
@@ -183,17 +187,21 @@ export default function Scan() {
         const groups = kind === 'purchase' ? await splitScan(rid!, pages, setBusy) : [all]
         if (groups.length > 1) {
           const known = knownKeys
-          let auto = 0, open = 0, dup = 0, done = 0, bank = 0
+          let auto = 0, open = 0, dup = 0, done = 0, bank = 0, fail = 0
           const held = new Map<string, string>()
           setBusy(`📄 0/${groups.length}`)
           await eachParallel(groups, async (g) => {
             let b = false
-            const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known, onBank: () => { b = true; bank++ } })
-            if (!res) { if (!b) dup++ } else if (res.auto) auto++; else open++
-            if (res?.held) held.set(res.id, res.held)
+            // Lỗi một hoá đơn không làm dừng các hoá đơn khác; ghi lại để xem chi tiết
+            try {
+              const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known, onBank: () => { b = true; bank++ } })
+              if (!res) { if (!b) { dup++; jobItem(false, `${g.pages}: ${t('duplicate')}`) } else jobItem(false, `${g.pages}: Kontoauszug`) }
+              else { if (res.auto) auto++; else open++; jobItem(true, `${g.pages}: ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €${res.auto ? '' : ` (${t('toReview')})`}`) }
+              if (res?.held) held.set(res.id, res.held)
+            } catch (e) { fail++; jobItem(false, `${g.pages}: ${errMsg(e)}`) }
             setBusy(`📄 ${++done}/${groups.length}`)
           })
-          const msg = `✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${open ? ` · ${t('toReview')}: ${open}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua'}` : ''}`
+          const msg = `✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${open ? ` · ${t('toReview')}: ${open}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua'}` : ''}${fail ? ` · ⚠ ${fail} ${lang === 'de' ? 'Fehler' : 'lỗi'}` : ''}`
           toast(msg); jobNote(msg)
           if (held.size) alert(t('kbLockedPending', { m: [...new Set(held.values())].map(monthLabel).join(', '), n: String(held.size) }))
           setPages([]); setPay(null); setBusy('')
