@@ -1,0 +1,20 @@
+import { keyOf, lineKg, keyTotals } from '../src/lib/keyItems'
+let ok = 0, bad = 0
+const eq = (a: unknown, b: unknown, m: string) => { if (JSON.stringify(a) === JSON.stringify(b)) ok++; else { bad++; console.log('FAIL', m, a, b) } }
+eq(keyOf('Sup. Lachs, ausge. 5-6 kg, frisch, Salmo salar')?.k, 'salmon', 'lachs')
+eq(keyOf('Hähnchenbrustfilet 2,5kg')?.k, 'chicken', 'hähnchen')
+eq(keyOf('Rinderhüfte')?.k, 'beef', 'rind')
+eq(keyOf('TOFU')?.k, 'tofu', 'tofu')
+eq(keyOf('Thunfisch Steak TK')?.k, 'tuna', 'tuna')
+eq(keyOf('Thịt bò Úc')?.k, 'beef', 'bo vi')
+eq(keyOf('Hühnerbrühe Pulver'), null, 'brühe excluded')
+eq(keyOf('Entenbrust weiß 250-270'), null, 'ente')
+eq(keyOf('Kräuterseitlinge Pilze 2kg'), null, 'pilze')
+eq(lineKg({ name: 'Lachs 5-6 kg', qty: 10, unit: 'kg', total: 1 }), 10, 'unit kg')
+eq(lineKg({ name: 'Hähnchen 2kg', qty: 3, unit: 'pack', total: 1 }), 6, 'size in name')
+eq(lineKg({ name: 'Lachs 5-6 kg', qty: 2, unit: 'Stk', total: 1 }), null, 'range not size')
+eq(lineKg({ name: 'Tofu 500 g', qty: 4, unit: null, total: 1 }), 2, 'grams')
+const r = keyTotals([{ name: 'TOFU', qty: 1520, unit: null, total: 2179.3 }, { name: 'Lachs', qty: 10, unit: 'kg', total: 130 }])
+eq(r.find((x) => x.def.k === 'tofu')!.other.get('Stk'), 1520, 'tofu stk')
+eq(r.find((x) => x.def.k === 'salmon')!.kgSum / r.find((x) => x.def.k === 'salmon')!.kg, 13, 'avg')
+console.log(`${ok}/${ok + bad}`); if (bad) process.exit(1)

@@ -14,6 +14,7 @@ import { docsInRange, zbonsInRange } from '../lib/data'
 import { download, reportPdf } from '../lib/pdf'
 import { Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { TileIcon } from '../components/Icons'
+import { keyOf, keyTotals } from '../lib/keyItems'
 
 type Mode = 'day' | 'month' | 'quarter' | 'year' | 'custom'
 type Tab = 'umsatz' | 'supplier' | 'food' | 'drink' | 'nonfood'
@@ -204,6 +205,16 @@ export default function Reports() {
     return { ...res, none, noneItems }
   }, [docs, kindOf])
 
+  // Nguyên liệu chính (bò, gà, tofu, Lachs, Tuna): tìm theo tên trong mọi dòng hoá đơn, kể cả dòng chưa có nhóm
+  const keys = useMemo(() => keyTotals((docs || []).flatMap((d) => d.nh_document_lines || [])), [docs])
+  const [keyOpen, setKeyOpen] = useState<string | null>(null)
+  const keyItemsOf = (k: string) => {
+    const m = new Map<string, Item>()
+    for (const src of [group.food.items, group.drink.items, group.nonfood.items, group.noneItems]) for (const [n, it] of src) if (keyOf(it.name)?.k === k) m.set(n, it)
+    return m
+  }
+  const keyQty = (x: (typeof keys)[number]) => [x.kg ? `${qtyFmt(x.kg)} kg` : '', ...[...x.other].map(([u, q]) => `${qtyFmt(q)} ${u}`)].filter(Boolean).join(' + ') || '—'
+
   // Đổi nhóm của một mặt hàng: sửa mọi dòng cùng tên trong kỳ đang xem + nhớ cho lần sau
   async function setCat(it: Item, cid: string | null) {
     try {
@@ -277,6 +288,8 @@ export default function Reports() {
     if (tab === 'food' || tab === 'drink' || tab === 'nonfood') {
       const g = group[tab]
       return [
+        ...(tab === 'food' ? [{ title: 'Hauptzutaten', cols: [{ h: 'Zutat', w: 60 }, { h: 'Menge', w: 50, right: true }, { h: 'Ø €/kg', w: 30, right: true }, { h: 'Brutto', w: 42, right: true }],
+          rows: keys.map((x) => [x.def.de, keyQty(x), x.kg ? eur(x.kgSum / x.kg) : '—', eur(x.sum)]) }] : []),
         { title: `${tabName(tab)} nach Warengruppe`, cols: [{ h: 'Warengruppe', w: 140 }, { h: 'Brutto', w: 42, right: true }],
           rows: [...g.subs.entries()].sort((a, b) => b[1] - a[1]).map(([cid, v]) => [categories.find((c) => c.id === cid)?.name_de || '?', eur(v)]), foot: ['Summe', eur(g.sum)] },
         { title: `${tabName(tab)}: Artikel`, cols: itemCols, rows: itemAoa(g.items) },
@@ -405,6 +418,28 @@ export default function Reports() {
                 <Bars data={[...groupTab.subs.entries()].sort((a, b) => b[1] - a[1]).map(([cid, v]) => ({ label: catName(categories.find((c) => c.id === cid), lang), value: v }))} />
                 {group.none > 0 && <div className="small muted">{t('uncategorized')}: {eur(group.none)}</div>}
               </div>
+              {tab === 'food' && (
+                <div className="card">
+                  <b>{lang === 'de' ? 'Hauptzutaten' : 'Nguyên liệu chính'}</b>
+                  <div className="tbl-wrap" style={{ marginTop: 8 }}>
+                    <table>
+                      <thead><tr><th>{lang === 'de' ? 'Zutat' : 'Nguyên liệu'}</th><th className="num">{t('qty')}</th><th className="num">Ø €/kg</th><th className="num">{t('total')}</th></tr></thead>
+                      <tbody>
+                        {keys.map((x) => (
+                          <tr key={x.def.k} style={{ cursor: x.lines ? 'pointer' : undefined }} onClick={() => x.lines && setKeyOpen(keyOpen === x.def.k ? null : x.def.k)}>
+                            <td><b>{lang === 'de' ? x.def.de : x.def.vi}</b>{x.lines > 0 && <span className="muted"> {keyOpen === x.def.k ? '▾' : '›'}</span>}</td>
+                            <td className="num" style={{ whiteSpace: 'nowrap' }}>{keyQty(x)}</td>
+                            <td className="num">{x.kg ? eur(x.kgSum / x.kg, false) : '—'}</td>
+                            <td className="num"><b>{eur(x.sum, false)}</b></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {keyOpen && <div style={{ marginTop: 8 }}><ItemTable items={itemRows(keyItemsOf(keyOpen))} t={t} showSupplier /></div>}
+                  <div className="small muted" style={{ marginTop: 6 }}>{lang === 'de' ? 'Nach Artikelname gesucht, auch ohne Warengruppe. Antippen zeigt die Artikel.' : 'Tìm theo tên hàng trên hoá đơn, kể cả dòng chưa có nhóm. Bấm vào một dòng để xem các mặt hàng.'}</div>
+                </div>
+              )}
               <div className="card"><ItemTable items={itemRows(groupTab.items)} t={t} showSupplier cat={catSel} /></div>
               {group.noneItems.size > 0 && <div className="card"><b>{t('uncategorized')}</b><div style={{ marginTop: 8 }}>{aiBtn([...group.noneItems.values()])}<ItemTable items={itemRows(group.noneItems)} t={t} showSupplier cat={catSel} /></div></div>}
             </>
