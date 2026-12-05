@@ -36,7 +36,7 @@ async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 5) {
  *  Nhân viên: luôn Chờ kiểm tra, không gán Bar/Thẻ (người phụ trách/chủ quyết định). */
 async function saveInvoice(rid: string, g: ScanGroup, o: {
   kind?: 'purchase' | 'sales'; manage: boolean; pay: PayMethod | null; categories: Category[]; known?: Set<string>
-  onDup?: (pi: ParsedInvoice, date: string, gross: number) => boolean; onUpload?: () => void
+  onDup?: (pi: ParsedInvoice, date: string, gross: number) => boolean; onUpload?: () => void; onBank?: () => void
 }): Promise<{ id: string; auto: boolean; held: string | null; supplier: string | null; gross: number } | null> {
   const kind = o.kind || 'purchase'
   const files0 = g.blobs.map((blob, i) => ({ blob, type: g.types[i] }))
@@ -51,6 +51,8 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
     try { text += (await readText(p.blob, p.type)) + '\n' } catch { /* đọc lỗi: nhập tay */ }
   }
   o.onUpload?.()
+  // Kontoauszug ngân hàng: không phải hoá đơn, không lưu (người dùng yêu cầu 05.12.2026)
+  if (aiInv?.doc_type === 'bank_statement') { o.onBank?.(); return null }
   const pi = parsedE || aiInv || parseInvoice(text)
   const date = pi.doc_date || todayIso()
   const gross = r2(pi.gross || pi.taxes.reduce((s, x) => s + x.gross, 0))
@@ -153,12 +155,13 @@ export default function Scan() {
       try {
         const groups = await splitScan(rr, ps)
         const known = knownKeys
-        let ok = 0, dup = 0, err = ''
+        let ok = 0, dup = 0, err = '', bank = 0
         await eachParallel(groups, async (g) => {
-          try { if (await saveInvoice(rr, g, { manage: false, pay: null, categories, known })) ok++; else dup++ }
+          let b = false
+          try { if (await saveInvoice(rr, g, { manage: false, pay: null, categories, known, onBank: () => { b = true; bank++ } })) ok++; else if (!b) dup++ }
           catch (e) { err = errMsg(e) }
         })
-        const msg = `${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${err ? ` · ${err}` : ''}`
+        const msg = `${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${(lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua')}` : ''}${err ? ` · ${err}` : ''}`
         toast(msg); jobNote(msg)
       } catch (e) { toast(errMsg(e)); jobNote('⚠ ' + errMsg(e)) }
       finally { ps.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)); bump(-1) }
@@ -180,28 +183,32 @@ export default function Scan() {
         const groups = kind === 'purchase' ? await splitScan(rid!, pages, setBusy) : [all]
         if (groups.length > 1) {
           const known = knownKeys
-          let auto = 0, open = 0, dup = 0, done = 0
+          let auto = 0, open = 0, dup = 0, done = 0, bank = 0
           const held = new Map<string, string>()
           setBusy(`📄 0/${groups.length}`)
           await eachParallel(groups, async (g) => {
-            const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known })
-            if (!res) dup++; else if (res.auto) auto++; else open++
+            let b = false
+            const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known, onBank: () => { b = true; bank++ } })
+            if (!res) { if (!b) dup++ } else if (res.auto) auto++; else open++
             if (res?.held) held.set(res.id, res.held)
             setBusy(`📄 ${++done}/${groups.length}`)
           })
-          const msg = `✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${open ? ` · ${t('toReview')}: ${open}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}`
+          const msg = `✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${open ? ` · ${t('toReview')}: ${open}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua'}` : ''}`
           toast(msg); jobNote(msg)
           if (held.size) alert(t('kbLockedPending', { m: [...new Set(held.values())].map(monthLabel).join(', '), n: String(held.size) }))
           setPages([]); setPay(null); setBusy('')
           if (open) nav(`/r/${rid}?v=review`)
           return
         }
+        let bankOne = false
         const res = await saveInvoice(rid!, groups[0], {
           kind, manage: m, pay, categories,
           onDup: (pi, date, gross) => window.confirm(`${t('duplicate')}\n\n${pi.supplier} · ${date.split('-').reverse().join('.')} · ${gross.toFixed(2).replace('.', ',')} €\n\n${t('saveAnyway')}?`),
           onUpload: () => setBusy(t('uploading')),
+          onBank: () => { bankOne = true },
         })
         if (lastAiError) toast(`⚠ AI: ${lastAiError}`)
+        if (!res && bankOne) { const m0 = lang === 'de' ? 'Kontoauszug erkannt – kein Beleg, nicht gespeichert' : 'Đây là Kontoauszug ngân hàng, không phải hoá đơn – không lưu'; setBusy(''); setPages([]); toast(m0); jobNote(m0); return }
         if (!res) { setBusy(''); toast(t('duplicate')); jobNote(t('duplicate')); return }
         jobNote(`${res.auto ? '✓' : '🔎'} ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €`)
         if (res.auto) { toast(`✓ ${t('autoOk')}: ${res.supplier} · ${res.gross.toFixed(2).replace('.', ',')} €`); setPages([]); setPay(null); setBusy(''); return }

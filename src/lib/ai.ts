@@ -77,6 +77,8 @@ export let lastAiError = ''
 export async function aiReadInvoice(rid: string, files: { blob: Blob; type: string }[]): Promise<ParsedInvoice | null> {
   const r = await call<ParsedInvoice>('invoice', rid, files)
   if (!r) return null
+  // Dự phòng khi máy chủ chưa trả doc_type: Kontoauszug của ngân hàng (không số HĐ, không bảng thuế)
+  if (!r.doc_type && /(volksbank|sparkasse|commerzbank|deutsche bank|postbank|hypovereinsbank|\bdkb\b|\bn26\b|\bing\b|kontoauszug|ums[aä]tze)/i.test(r.supplier || '') && !r.invoice_no && !(r.taxes || []).some((t) => t.tax)) r.doc_type = 'bank_statement'
   r.gross = r2(r.gross || 0)
   r.taxes = (r.taxes || []).filter((t) => t.gross || t.net).map((t) => ({ rate: t.rate, net: r2(t.net), tax: r2(t.tax), gross: r2(t.gross) }))
   r.lines = r.lines || [] // giữ giá dòng như in trên hoá đơn (Netto hoặc Brutto)
@@ -118,7 +120,7 @@ export async function saveZReport(rid: string, z: ParsedZ, period: ZPeriod, file
   return data as { id: string; period: string }
 }
 
-export type Segment = { start_page: number; end_page: number; supplier: string | null; invoice_no: string | null }
+export type Segment = { start_page: number; end_page: number; supplier: string | null; invoice_no: string | null; skip?: boolean }
 /** Chia một PDF nhiều hoá đơn thành từng hoá đơn (theo trang). null khi lỗi. */
 export async function aiSegment(rid: string, pdf: Blob, pages: number): Promise<Segment[] | null> {
   const r = await call<{ invoices: Segment[] }>('segment', rid, [{ blob: pdf, type: 'application/pdf' }], pages)
