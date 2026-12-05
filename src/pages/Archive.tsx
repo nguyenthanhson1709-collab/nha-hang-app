@@ -6,6 +6,7 @@ import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
 import { fillFromMemory } from '../lib/categorize'
+import { jobEnd, jobNote, jobStart, jobText } from '../lib/jobs'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
 import { download, filesPdf, folderFiles, folderPdf, scansPdf, uploadedPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
 import PdfSheet from '../components/PdfSheet'
@@ -213,19 +214,25 @@ export default function Archive() {
   async function upload(f: Folder, file: File | undefined) {
     if (!file || (f !== 'Bargeld' && f !== 'Rechnungseingang')) return
     if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) { toast('PDF'); return }
-    setBulk(null); setBusy('…')
+    setBulk(null); setBusy('…'); jobStart()
     try {
-      const res = await bulkUpload({ rid: rid!, file, folder: f, period, categories, onProgress: setBusy })
+      const res = await bulkUpload({ rid: rid!, file, folder: f, period, categories, onProgress: (s) => { setBusy(s); jobText(`${file.name} ${s}`) } })
+      const ok = res.added.filter((x) => x.ok).length
+      jobNote(`${file.name}: ${t('bulkAdded', { n: String(res.added.length) })} (${t('autoOk')}: ${ok}${res.added.length - ok ? ` · ${t('toReview')}: ${res.added.length - ok}` : ''})${res.skipped.length ? ` · ${t('bulkSkipped', { n: String(res.skipped.length) })}` : ''}`)
       setBulk(res); setTick((x) => x + 1); reload()
-    } catch (e) { fail(e) }
-    setBusy('')
+    } catch (e) { fail(e); jobNote(`⚠ ${file.name}: ${errMsg(e)}`) }
+    jobEnd(); setBusy('')
   }
   async function uploadZ(list: FileList | null) {
     const files = [...(list || [])]
     if (!files.length) return
-    setZb(null); setBusy('…')
-    try { const res = await bulkZbon({ rid: rid!, files, onProgress: setBusy }); setZb(res); setTick((x) => x + 1) } catch (e) { fail(e) }
-    setBusy('')
+    setZb(null); setBusy('…'); jobStart()
+    try {
+      const res = await bulkZbon({ rid: rid!, files, onProgress: (s) => { setBusy(s); jobText(`Z-Bon ${s}`) } })
+      jobNote(`Z-Bon: ${t('zAdded', { n: String(res.added.length) })}${res.skipped.length ? ` · ${t('bulkSkipped', { n: String(res.skipped.length) })}` : ''}`)
+      setZb(res); setTick((x) => x + 1)
+    } catch (e) { fail(e); jobNote(`⚠ Z-Bon: ${errMsg(e)}`) }
+    jobEnd(); setBusy('')
   }
 
   // Lưu PDF / tải dữ liệu lên: trong thư mục thì nằm đầu trang (người dùng yêu cầu 01.12.2026)

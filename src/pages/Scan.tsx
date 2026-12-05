@@ -13,18 +13,18 @@ import { Top, toast, useRestaurant } from '../components/ui'
 import Scanner, { type ScannedPage } from '../components/Scanner'
 import { aiReadInvoice, aiReadZbonFull, lastAiError, saveZReport } from '../lib/ai'
 import { autoProblems } from '../lib/autocheck'
+import { jobEnd, jobNote, jobs, jobStart, jobText } from '../lib/jobs'
 
 type Kind = 'purchase' | 'zbon' | 'sales'
 interface Page { blob: Blob; name: string; type: string; preview: string; blurry: boolean; key?: string }
 
-// Hàng đợi ở nền cho lượt lưu của nhân viên (không mất khi chuyển trang trong app)
-const queue = { n: 0, text: '', subs: new Set<() => void>() }
-function bump(d: number) { queue.n += d; if (!queue.n) queue.text = ''; queue.subs.forEach((f) => f()) }
-function say(s: string) { queue.text = s; queue.subs.forEach((f) => f()) }
+// Hàng đợi ở nền (không mất khi chuyển trang trong app); thanh báo chung ở JobBar
+const queue = jobs
+function bump(d: number) { if (d > 0) jobStart(); else jobEnd() }
+const say = jobText
 // Chung cho mọi lượt trong tab: tránh lưu trùng khi gửi lại cùng file lúc lượt trước chưa xong
 const knownKeys = new Set<string>()
 const sentFiles = new Set<string>()
-if (typeof window !== 'undefined') window.addEventListener('beforeunload', (e) => { if (queue.n > 0) { e.preventDefault(); e.returnValue = '' } })
 
 /** Chạy tối đa 3 việc cùng lúc (AI đọc mỗi hoá đơn mất vài giây) */
 async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 5) {
@@ -158,8 +158,9 @@ export default function Scan() {
           try { if (await saveInvoice(rr, g, { manage: false, pay: null, categories, known })) ok++; else dup++ }
           catch (e) { err = errMsg(e) }
         })
-        toast(`${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${err ? ` · ${err}` : ''}`)
-      } catch (e) { toast(errMsg(e)) }
+        const msg = `${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${err ? ` · ${err}` : ''}`
+        toast(msg); jobNote(msg)
+      } catch (e) { toast(errMsg(e)); jobNote('⚠ ' + errMsg(e)) }
       finally { ps.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)); bump(-1) }
     })()
   }
@@ -188,7 +189,8 @@ export default function Scan() {
             if (res?.held) held.set(res.id, res.held)
             setBusy(`📄 ${++done}/${groups.length}`)
           })
-          toast(`✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}`)
+          const msg = `✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${open ? ` · ${t('toReview')}: ${open}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}`
+          toast(msg); jobNote(msg)
           if (held.size) alert(t('kbLockedPending', { m: [...new Set(held.values())].map(monthLabel).join(', '), n: String(held.size) }))
           setPages([]); setPay(null); setBusy('')
           if (open) nav(`/r/${rid}?v=review`)
@@ -200,7 +202,8 @@ export default function Scan() {
           onUpload: () => setBusy(t('uploading')),
         })
         if (lastAiError) toast(`⚠ AI: ${lastAiError}`)
-        if (!res) { setBusy(''); toast(t('duplicate')); return }
+        if (!res) { setBusy(''); toast(t('duplicate')); jobNote(t('duplicate')); return }
+        jobNote(`${res.auto ? '✓' : '🔎'} ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €`)
         if (res.auto) { toast(`✓ ${t('autoOk')}: ${res.supplier} · ${res.gross.toFixed(2).replace('.', ',')} €`); setPages([]); setPay(null); setBusy(''); return }
         if (res.held) alert(t('kbLockedSave', { m: monthLabel(res.held) }))
         nav(`/r/${rid}/doc/${res.id}`)
@@ -229,7 +232,7 @@ export default function Scan() {
       const files = await uploadFiles(rid!, date, pages.map((p) => p.blob), pages.map((p) => p.name))
       nav(`/r/${rid}/z/new`, { state: { parsed: z, files, ocr_text: text } })
     } catch (e) {
-      toast(errMsg(e)); setBusy('')
+      toast(errMsg(e)); jobNote('⚠ ' + errMsg(e)); setBusy('')
     } finally { bump(-1) }
   }
 
@@ -250,7 +253,7 @@ export default function Scan() {
           </div>
         )}
         {staffDone && <div className="alert ok">✓ {t('staffQueued')} {t('staffNote')}</div>}
-        {(queue.n > 0 || prep) && <div className="alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'sticky', top: 0, zIndex: 3 }}><span className="spinner" style={{ width: 18, height: 18, flex: 'none' }} /><span>{prep ? `${t('preparing')} ${prep}` : <>{queue.text && <b>{queue.text} · </b>}{t('staffWorking', { n: String(queue.n) })}</>}</span></div>}
+        {prep && <div className="alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'sticky', top: 0, zIndex: 3 }}><span className="spinner" style={{ width: 18, height: 18, flex: 'none' }} /><span>{prep ? `${t('preparing')} ${prep}` : <>{queue.text && <b>{queue.text} · </b>}{t('staffWorking', { n: String(queue.n) })}</>}</span></div>}
 
         <input ref={cam} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
         <input ref={pick} type="file" accept="image/*,application/pdf,.xml,text/xml,application/xml" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
