@@ -73,10 +73,13 @@ export async function bulkUpload(opts: {
 
   async function one(sg: Segment) {
     const pages = sg.start_page === sg.end_page ? `S. ${sg.start_page}` : `S. ${sg.start_page}–${sg.end_page}`
+    // Kontoauszug / Umsatzliste ngân hàng: không phải hoá đơn, bỏ qua không đọc
+    if (sg.skip) { res.skipped.push({ supplier: sg.supplier, date: '', gross: 0, pages, why: 'bank' }); return }
     const part = await subPdf(src, sg.start_page, sg.end_page)
     const pi = await aiReadInvoice(rid, [{ blob: part, type: 'application/pdf' }])
     const date = pi?.doc_date || `${period}-01`
     if (!pi) { res.skipped.push({ supplier: sg.supplier, date, gross: 0, pages, why: 'AI' }); return }
+    if (pi.doc_type === 'bank_statement') { res.skipped.push({ supplier: pi.supplier, date: '', gross: 0, pages, why: 'bank' }); return }
     const gross = r2(pi.gross || pi.taxes.reduce((s, x) => s + x.gross, 0))
     const key = dupKey({ supplier: pi.supplier, invoice_no: pi.invoice_no, doc_date: date, gross })
     if ((key && known.has(key)) || await findDuplicate(rid, pi.supplier, date, gross, undefined, pi.invoice_no)) {
@@ -137,7 +140,7 @@ export async function bulkZbon(opts: { rid: string; files: File[]; onProgress: (
     if (n > MAX_PAGES) throw new Error(`${f.name} > ${MAX_PAGES} Seiten`)
     if (n === 1) { parts.push({ blob: fu, type: 'application/pdf', name: 'zbon.pdf', src: f.name }); continue }
     for (const sg of await segmentAll(rid, src, n, onProgress))
-      parts.push({ blob: await subPdf(src, sg.start_page, sg.end_page), type: 'application/pdf', name: 'zbon.pdf', src: `${f.name} S. ${sg.start_page}${sg.end_page > sg.start_page ? '–' + sg.end_page : ''}` })
+      if (!sg.skip) parts.push({ blob: await subPdf(src, sg.start_page, sg.end_page), type: 'application/pdf', name: 'zbon.pdf', src: `${f.name} S. ${sg.start_page}${sg.end_page > sg.start_page ? '–' + sg.end_page : ''}` })
   }
   const { aiReadZbonFull, saveZReport } = await import('./ai')
   const res: ZBulkResult = { added: [], skipped: [], reports: [] }

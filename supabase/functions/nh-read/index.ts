@@ -17,6 +17,7 @@ const nNum = { anyOf: [{ type: "number" }, { type: "null" }] };
 const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 
 const INVOICE = obj({
+  doc_type: { type: "string", enum: ["invoice", "bank_statement", "other"], description: "invoice = Rechnung/Kassenbon/Gutschrift; bank_statement = Kontoauszug, Umsatzliste oder Saldenübersicht einer Bank (z.B. Berliner Volksbank 'Umsätze', IBAN/BIC, Endsaldo, viele Buchungen verschiedener Empfänger); other = sonstiges ohne Rechnungscharakter (Lieferschein ohne Preise, Mahnung, Brief, Vertrag)" },
   doc_date: { ...nStr, description: "Rechnungs-/Belegdatum YYYY-MM-DD" },
   date_uncertain: { type: "boolean", description: "true, wenn das Datum handschriftlich, unleserlich oder mehrdeutig ist" },
   is_credit: { type: "boolean", description: "true bei Gutschrift / Rückvergütung / Erstattung / Rechnungskorrektur zugunsten des Restaurants (Lieferant zahlt Geld zurück)" },
@@ -52,6 +53,7 @@ const SEGMENT = obj({
     end_page: { type: "integer", description: "letzte Seite (inklusive)" },
     supplier: nStr,
     invoice_no: nStr,
+    skip: { type: "boolean", description: "true, wenn dieser Abschnitt KEIN Beleg ist: Kontoauszug / Umsatzliste einer Bank (IBAN, Endsaldo, Buchungsliste), Brief, Vertrag. Rechnungen, Kassenbons, Gutschriften und Z-Berichte: false" },
   }) },
 });
 
@@ -97,6 +99,7 @@ const PROMPT_SEG = (n: number) => `Dieses PDF hat ${n} Seiten und enthält einen
 Bestimme, welche Seiten zu welcher Rechnung gehören. WICHTIG: Eine Rechnung kann mehrere Seiten haben ("Seite 2 von 3", "Übertrag", gleiche Rechnungsnummer, Endsumme erst auf der letzten Seite, Folgeseite ohne Kopf). Folgeseiten gehören zur selben Rechnung, nicht jede Seite ist eine eigene Rechnung.
 Leere Seiten, Deckblätter oder AGB-Seiten gehören zur vorherigen Rechnung (oder werden weggelassen, wenn davor keine ist).
 Ist alles nur EIN Beleg (z.B. eine mehrseitige Rechnung oder ein langer Kassenbon in mehreren Fotos), gib genau einen Eintrag 1 bis ${n} zurück.
+Kontoauszüge bzw. Umsatzlisten einer Bank (z.B. "Umsätze", "Endsaldo", IBAN/BIC des Kontoinhabers, Liste vieler Buchungen) sind KEINE Belege: als eigenen Abschnitt mit skip = true zurückgeben (mehrseitige Kontoauszüge als ein Abschnitt).
 Gib die Rechnungen in Reihenfolge zurück, ohne Überschneidungen, Seitenzahlen 1 bis ${n}.`;
 
 const PROMPT_INV = `Du liest einen deutschen Kassenbon bzw. eine Eingangsrechnung eines Restaurants (Fotos/Scans, evtl. mehrere Seiten derselben Rechnung).
