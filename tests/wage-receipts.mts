@@ -20,6 +20,7 @@ for (const f of files) {
   try { await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8').replace(/create extension[^;]*;/g, '')) } catch { /* bỏ qua migration cần tiện ích Supabase */ }
 }
 await db.exec(readFileSync('supabase/migrations/056_nh_wage_receipts.sql', 'utf8'))
+await db.exec(readFileSync('supabase/migrations/059_nh_wage_receipt_month.sql', 'utf8'))
 await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;`)
 
 const O = '11111111-1111-4111-8111-111111111111', M = '22222222-2222-4222-8222-222222222222', S = '33333333-3333-4333-8333-333333333333'
@@ -53,6 +54,13 @@ ok(Array.isArray(sv) && sv.length === 0, 'Nhân viên không thấy Quittung')
 const del = await as(M, 'select public.nh_wage_receipt_del($1)', [(r1 as Record<string, unknown>[])[0].id])
 const left = await db.query(`select count(*)::int n from nh_cash_moves where restaurant_id=$1`, [A])
 ok(Array.isArray(del) && (left.rows[0] as { n: number }).n === 0, 'Xoá Quittung xoá luôn dòng Kassenbuch')
+
+// Tháng sau còn nhập dở (số dư tạm thấp) không chặn Quittung của tháng trước
+await db.exec(`insert into nh_cash_moves(restaurant_id, move_date, period, type, amount, description) values ('${A}','2026-12-03','2026-12','sonstige_ausgabe',900,'Test Dezember')`)
+const nov = await as(M, add, [A, E, '2026-11-30', 500, true])
+ok(Array.isArray(nov), `Tháng 12 tạm thấp không chặn Quittung ngày 30.11 (${nov instanceof Error ? nov.message : ''})`)
+const nov2 = await as(M, add, [A, E, '2026-11-30', 600, true])
+ok(nov2 instanceof Error && /Kassenbestand/.test(nov2.message), 'Vẫn chặn khi chính tháng 11 không đủ')
 
 console.log(fails ? `\n${fails} lỗi` : '\nTất cả đạt')
 process.exit(fails ? 1 : 0)
