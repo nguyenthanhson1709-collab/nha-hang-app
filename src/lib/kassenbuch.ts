@@ -100,7 +100,7 @@ export function kbLines(docs: Doc[], zbons: ZBon[], moves: CashMove[], r: Restau
     const txt = m.channel === 'viva' ? 'Kartenzahlung' : tg ? m.description || 'Trinkgeld-Auszahlung' : txt0
     const a = Number(m.amount)
     out.push({
-      ...base, date: m.move_date, konto, text: m.type === 'geldtransit' && m.description?.trim() ? m.description.trim() : m.description && m.description.trim() !== txt ? `${txt}: ${m.description}` : txt, moveId: m.id, prio: isIn ? 1 : 4, ts: m.created_at,
+      ...base, date: m.move_date, konto, text: m.type === 'geldtransit' && m.description?.trim() ? m.description.trim() : m.description && m.description.trim() !== txt ? `${txt}: ${m.description}` : txt, moveId: m.id, prio: m.channel === 'viva' ? 2.5 : isIn ? 1 : 4, ts: m.created_at,
       ...(isIn ? { ein: a, einNetto: a } : { aus: a, ausNetto: a }),
     })
   }
@@ -110,7 +110,7 @@ export function kbLines(docs: Doc[], zbons: ZBon[], moves: CashMove[], r: Restau
   if (vivaMode && vivaTip) {
     const last = new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0).getDate()
     const d = `${period}-${String(last).padStart(2, '0')}`
-    out.push({ ...base, date: d, konto: '1590', text: 'Trinkgeld von Viva Wallet', prio: 5, ts: '9999',
+    out.push({ ...base, date: d, konto: '1590', text: 'Trinkgeld von Viva Wallet', prio: 2.55, ts: '9999', // ngay dưới dòng Kartenzahlung (Viva Wallet) ngày cuối tháng (người dùng 06.12.2026)
       ...(vivaTip > 0 ? { ein: vivaTip, einNetto: vivaTip } : { aus: -vivaTip, ausNetto: -vivaTip }) })
   }
 
