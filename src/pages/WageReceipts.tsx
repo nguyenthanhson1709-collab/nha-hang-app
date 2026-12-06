@@ -118,7 +118,7 @@ export default function WageReceipts() {
       setForm(null); setView(pdf); load()
     } catch (e) {
       const m = errMsg(e)
-      toast(/NH_WR_CASH/.test(m) ? T('Tồn quỹ không đủ để trả số này', 'Kassenbestand reicht nicht') : /NH_WR_LOCKED/.test(m) ? T('Tháng đã khoá sổ', 'Monat ist abgeschlossen') : m.replace(/^NH_WR_\w+:\s*/, ''))
+      toast(/NH_WR_CASH/.test(m) ? (() => { const b = m.match(/Bestand ([\d.,-]+)/)?.[1]; return T(`Tồn quỹ không đủ: Kassenbuch ngày trả (hoặc một ngày sau đó) chỉ còn ${b ?? '?'} €. Ghi Bankabhebung/Einlage trước, chọn ngày trả khác, hoặc bỏ tích "Ghi vào Kassenbuch".`, `Kassenbestand reicht nicht: am Auszahlungstag (oder danach) nur ${b ?? '?'} €.`) })() : /NH_WR_LOCKED/.test(m) ? T('Tháng đã khoá sổ', 'Monat ist abgeschlossen') : m.replace(/^NH_WR_\w+:\s*/, ''))
     }
     setBusy(false)
   }
