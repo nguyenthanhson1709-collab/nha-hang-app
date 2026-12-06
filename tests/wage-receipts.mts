@@ -47,20 +47,14 @@ ok(/Lohn bar 11\/2026 – Lan Nguyen – LQ-2026-001/.test(String(m0.description
 const r2 = await as(O, add, [A, E, '2026-12-02', 100, false])
 ok(Array.isArray(r2) && r2[0]?.receipt_no === 'LQ-2026-002' && r2[0]?.cash_move_id === null, 'Không ghi Kassenbuch khi bỏ chọn, số tăng LQ-2026-002')
 const big = await as(M, add, [A, E, '2026-12-02', 5000, true])
-ok(big instanceof Error && /Kassenbestand/.test(big.message), 'Chặn khi tồn quỹ không đủ')
+ok(Array.isArray(big), 'Tồn quỹ không đủ vẫn ghi được (Kassenbuch được âm, app chỉ cảnh báo)')
+if (Array.isArray(big)) await as(M, 'select public.nh_wage_receipt_del($1)', [big[0].id])
 ok(await as(S, add, [A, E, '2026-12-02', 10, false]) instanceof Error, 'Nhân viên không viết được Quittung')
 const sv = await as(S, 'select * from nh_wage_receipts')
 ok(Array.isArray(sv) && sv.length === 0, 'Nhân viên không thấy Quittung')
 const del = await as(M, 'select public.nh_wage_receipt_del($1)', [(r1 as Record<string, unknown>[])[0].id])
 const left = await db.query(`select count(*)::int n from nh_cash_moves where restaurant_id=$1`, [A])
 ok(Array.isArray(del) && (left.rows[0] as { n: number }).n === 0, 'Xoá Quittung xoá luôn dòng Kassenbuch')
-
-// Tháng sau còn nhập dở (số dư tạm thấp) không chặn Quittung của tháng trước
-await db.exec(`insert into nh_cash_moves(restaurant_id, move_date, period, type, amount, description) values ('${A}','2026-12-03','2026-12','sonstige_ausgabe',900,'Test Dezember')`)
-const nov = await as(M, add, [A, E, '2026-11-30', 500, true])
-ok(Array.isArray(nov), `Tháng 12 tạm thấp không chặn Quittung ngày 30.11 (${nov instanceof Error ? nov.message : ''})`)
-const nov2 = await as(M, add, [A, E, '2026-11-30', 600, true])
-ok(nov2 instanceof Error && /Kassenbestand/.test(nov2.message), 'Vẫn chặn khi chính tháng 11 không đủ')
 
 console.log(fails ? `\n${fails} lỗi` : '\nTất cả đạt')
 process.exit(fails ? 1 : 0)

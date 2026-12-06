@@ -116,9 +116,16 @@ export default function WageReceipts() {
         await supabase.from('nh_wage_receipts').update({ doc_path: path }).eq('id', w.id)
       } catch (e) { toast(errMsg(e)) }
       setForm(null); setView(pdf); load()
+      // Kassenbuch được phép âm (chưa khoá), chỉ cảnh báo
+      if (w.cash_move_id) {
+        const end = new Date(Date.UTC(+w.paid_on.slice(0, 4), +w.paid_on.slice(5, 7), 0)).toISOString().slice(0, 10)
+        const { data: low } = await supabase.from('nh_kassenbuch').select('saldo, entry_date').eq('restaurant_id', rid!).gte('entry_date', w.paid_on).lte('entry_date', end).order('saldo').limit(1)
+        const lo = low?.[0]
+        if (lo && Number(lo.saldo) < 0) alert(T(`⚠ Đã lưu. Kassenbuch bị âm: ${eur(Number(lo.saldo))} ngày ${dmy(lo.entry_date)}. Nhớ ghi Bankabhebung/Einlage hoặc tải đủ Z-Bon trước khi khoá Kassenbuch.`, `⚠ Gespeichert. Kassenbestand negativ: ${eur(Number(lo.saldo))} am ${dmy(lo.entry_date)}. Vor dem Sperren Bankabhebung/Einlage buchen.`))
+      }
     } catch (e) {
       const m = errMsg(e)
-      toast(/NH_WR_CASH/.test(m) ? (() => { const b = m.match(/Bestand ([\d.,-]+)/)?.[1]; return T(`Tồn quỹ không đủ: Kassenbuch ngày trả (hoặc một ngày sau đó trong cùng tháng) chỉ còn ${b ?? '?'} €. Ghi Bankabhebung/Einlage trước, chọn ngày trả khác, hoặc bỏ tích "Ghi vào Kassenbuch".`, `Kassenbestand reicht nicht: am Auszahlungstag (oder danach) nur ${b ?? '?'} €.`) })() : /NH_WR_LOCKED/.test(m) ? T('Tháng đã khoá sổ', 'Monat ist abgeschlossen') : m.replace(/^NH_WR_\w+:\s*/, ''))
+      toast(/NH_WR_LOCKED/.test(m) ? T('Tháng đã khoá sổ', 'Monat ist abgeschlossen') : m.replace(/^NH_WR_\w+:\s*/, ''))
     }
     setBusy(false)
   }
