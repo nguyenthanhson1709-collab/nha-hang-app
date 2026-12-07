@@ -15,7 +15,7 @@ const MUTED = '#6B6B6B'
 const LINE = '#E3E3E3'
 const SHADE = '#F2F2F2'
 const SIDE = 20 * MM // Rand links/rechts 20 mm
-const TOP = 15 * MM // Rand oben 15 mm
+const TOP = 10 * MM // Rand oben 10 mm (Kopf mit Rechnungsdaten braucht Platz bis zum Anschriftfeld)
 // DIN 5008 Form B: Anschriftfeld 45–90 mm von oben, 20 mm von links, 85 mm breit; Zusatz- und Vermerkzone 17,7 mm
 const ADDR_TOP = 45 * MM
 const ADDR_H = 45 * MM
@@ -24,11 +24,10 @@ const NOTE_ZONE = 17.7 * MM
 
 const s = StyleSheet.create({
   page: { paddingTop: TOP, paddingBottom: 44 * MM, paddingHorizontal: SIDE, fontSize: 9.5, fontFamily: 'Helvetica', color: INK, lineHeight: 1.3 },
-  header: { height: ADDR_TOP - TOP, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  header: { minHeight: ADDR_TOP - TOP, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   logo: { width: 50 * MM, height: 25 * MM, objectFit: 'contain', objectPosition: 'left top' },
   titleBox: { alignItems: 'flex-end' },
-  title: { fontSize: 24, fontFamily: 'Helvetica-Bold', letterSpacing: 1, lineHeight: 1 },
-  titleNr: { fontSize: 10, color: MUTED, marginTop: 6 },
+  title: { fontSize: 19, fontFamily: 'Helvetica-Bold', letterSpacing: 1, lineHeight: 1 },
   titleBar: { width: 44, height: 2, backgroundColor: ACCENT, marginTop: 5 },
 
   addrRow: { height: ADDR_H, flexDirection: 'row', justifyContent: 'space-between' },
@@ -37,9 +36,15 @@ const s = StyleSheet.create({
   sender: { fontSize: 7, color: MUTED, textDecoration: 'underline' },
   recipient: { fontSize: 10.5, lineHeight: 1.35 },
   recipientName: { fontFamily: 'Helvetica-Bold' },
-  meta: { width: 76 * MM, paddingTop: NOTE_ZONE - 12 },
-  metaRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2.2 },
-  metaLabel: { color: MUTED, fontSize: 9 },
+  meta: { width: 66 * MM, marginTop: 6 },
+  contact: { width: 66 * MM, paddingTop: NOTE_ZONE - 12, alignItems: 'flex-end' },
+  contactName: { fontFamily: 'Helvetica-Bold', fontSize: 10, marginBottom: 1 },
+  contactText: { fontSize: 9, lineHeight: 1.4, textAlign: 'right' },
+  contactGap: { width: 18, height: 1, backgroundColor: ACCENT, marginVertical: 5 },
+  contactLine: { flexDirection: 'row', justifyContent: 'flex-end', fontSize: 9, lineHeight: 1.4 },
+  contactLabel: { color: MUTED, width: 34, textAlign: 'right', marginRight: 6 },
+  metaRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 0.8 },
+  metaLabel: { color: MUTED, fontSize: 8.5 },
   metaValue: { fontFamily: 'Helvetica-Bold', fontSize: 9, textAlign: 'right' },
 
   intro: { marginTop: 4 * MM, marginBottom: 4 * MM, fontSize: 10, lineHeight: 1.4 },
@@ -123,8 +128,12 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
           <View>{company.logo_url ? <Image style={s.logo} src={company.logo_url} /> : <Text style={{ fontFamily: 'Helvetica-Bold', fontSize: 14 }}>{company.name}</Text>}</View>
           <View style={s.titleBox}>
             <Text style={s.title}>{docTitle.toUpperCase()}</Text>
-            {invoice.invoice_number ? <Text style={s.titleNr}>{t.nr} {invoice.invoice_number}</Text> : null}
             <View style={s.titleBar} />
+            <View style={s.meta}>
+              {meta.map(([k, v]) => (
+                <View style={s.metaRow} key={k}><Text style={s.metaLabel}>{k}</Text><Text style={s.metaValue}>{v}</Text></View>
+              ))}
+            </View>
           </View>
         </View>
 
@@ -141,10 +150,15 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
               {c.country && c.country !== 'DE' ? <Text>{countryName(c.country)}</Text> : null}
             </View>
           </View>
-          <View style={s.meta}>
-            {meta.map(([k, v]) => (
-              <View style={s.metaRow} key={k}><Text style={s.metaLabel}>{k}</Text><Text style={s.metaValue}>{v}</Text></View>
-            ))}
+          {/* Kontaktdaten rechts neben dem Anschriftfeld */}
+          <View style={s.contact}>
+            <Text style={s.contactName}>{company.name}</Text>
+            {company.street ? <Text style={s.contactText}>{company.street}</Text> : null}
+            <Text style={s.contactText}>{[company.zip, company.city].filter(Boolean).join(' ')}</Text>
+            {company.phone || company.email || company.website ? <View style={s.contactGap} /> : null}
+            {company.phone ? <View style={s.contactLine}><Text style={s.contactLabel}>{t.phone}</Text><Text>{company.phone}</Text></View> : null}
+            {company.email ? <View style={s.contactLine}><Text style={s.contactLabel}>{t.mail}</Text><Text>{company.email}</Text></View> : null}
+            {company.website ? <View style={s.contactLine}><Text style={s.contactLabel}>Web</Text><Text>{company.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</Text></View> : null}
           </View>
         </View>
 
