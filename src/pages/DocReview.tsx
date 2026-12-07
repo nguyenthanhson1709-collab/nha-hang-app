@@ -10,7 +10,7 @@ import { deleteDoc, findDuplicate, folderParts, getDoc, invKey, lockedPeriods, s
 import { compressImage, unlockPdf } from '../lib/ocr'
 import { dropProps } from '../lib/drop'
 import { guessCategory, loadMemory, remember } from '../lib/categorize'
-import { flipNegative, linesBasis, linesToNet } from '../lib/lines'
+import { flipNegative, linesBasis, linesToNet, taxesFromLines } from '../lib/lines'
 import { docPdf } from '../lib/pdf'
 import { aiReadInvoice } from '../lib/ai'
 import { Money, PayTag, Sheet, Spinner, Top, toast, useRestaurant, ComboInput } from '../components/ui'
@@ -309,6 +309,11 @@ export default function DocReview() {
                 </div>
               </label>
               {taxBad && <div className="alert err">{t('mismatch')}</div>}
+              {taxBad && !readOnly && (() => {
+                const fl = taxesFromLines(lines, f.gross)
+                return fl ? <button className="ghost small" style={{ minHeight: 30, marginTop: 4 }} onClick={() => setTaxes(fl)}>
+                  🧮 {lang === 'de' ? 'MwSt aus Positionen berechnen' : 'Tính thuế từ dòng hàng'}: {fl.map((x) => `${x.rate}% ${eur(x.gross)}`).join(' · ')}</button> : null
+              })()}
             </div>
 
             <div className="card">

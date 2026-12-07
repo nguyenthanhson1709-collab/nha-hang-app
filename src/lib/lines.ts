@@ -118,3 +118,28 @@ export function repairTaxes<T extends Tax>(taxes: T[], lines: { total: number | 
   }
   return out
 }
+
+/** Bảng thuế không khớp: Netto + MwSt ≠ Brutto từng mức, MwSt ≠ Netto × %, hoặc tổng các mức ≠ tổng hoá đơn */
+export function taxesBad(taxes: Tax[], gross: number): boolean {
+  if (!taxes.length) return false
+  const sum = r2(taxes.reduce((s, t) => s + t.gross, 0))
+  return taxes.some((t) => Math.abs(t.net + t.tax - t.gross) > 0.02 || (t.tax > 0 && !taxOk(t))) || Math.abs(sum - gross) > 0.05
+}
+
+/** Tính bảng thuế từ dòng hàng (mỗi dòng có % thuế, vd. mã A = 7 %, B = 19 % như hoá đơn Thanh Asia).
+ *  Chỉ trả kết quả khi mọi dòng có % thuế và tổng dòng (Brutto, hoặc Netto + thuế) khớp tổng hoá đơn. */
+export function taxesFromLines(lines: { total: number | null; rate?: number | null }[], gross: number): Tax[] | null {
+  if (!lines.length || lines.some((l) => l.rate == null || ![0, 7, 19].includes(Number(l.rate)))) return null
+  const by = new Map<number, number>()
+  for (const l of lines) by.set(Number(l.rate), (by.get(Number(l.rate)) || 0) + (Number(l.total) || 0))
+  const rates = [...by.keys()].sort((a, b) => a - b)
+  const sum = r2([...by.values()].reduce((a, b) => a + b, 0))
+  const sumNetBasis = r2(rates.reduce((s, r) => s + by.get(r)! * (1 + r / 100), 0))
+  let out: Tax[]
+  if (near(sum, gross, 0.05)) out = rates.map((rate) => { const g = r2(by.get(rate)!); const net = r2(g / (1 + rate / 100)); return { rate, net, tax: r2(g - net), gross: g } })
+  else if (near(sumNetBasis, gross, 0.05 + gross * 0.001)) out = rates.map((rate) => { const net = r2(by.get(rate)!); const tax = r2(net * rate / 100); return { rate, net, tax, gross: r2(net + tax) } })
+  else return null
+  const diff = r2(gross - out.reduce((s, t) => s + t.gross, 0)) // vài cent làm tròn dồn vào mức lớn nhất
+  if (diff) { const k = out.reduce((a, t, i) => (t.gross > out[a].gross ? i : a), 0); out[k] = { ...out[k], gross: r2(out[k].gross + diff), net: r2(out[k].net + diff) } }
+  return out.filter((t) => t.gross)
+}
