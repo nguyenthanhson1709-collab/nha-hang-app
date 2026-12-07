@@ -4,7 +4,7 @@ import { DateField } from '../components/PeriodBar'
 import { goBack } from '../lib/nav'
 import { supabase, errMsg, signedUrl, BUCKET, type ZBon } from '../lib/supabase'
 import { canManage, useRole } from '../lib/app'
-import { useT } from '../lib/i18n'
+import { useLang, useT } from '../lib/i18n'
 import { eur, monthLabel, r2, todayIso } from '../lib/format'
 import { lockedPeriods } from '../lib/data'
 import type { ParsedZ } from '../lib/ocr'
@@ -23,6 +23,7 @@ export default function ZbonReview() {
   const { rid, id } = useParams()
   const loc = useLocation()
   const t = useT()
+  const { lang } = useLang()
   const nav = useNavigate()
   const r = useRestaurant(rid)
   const role = useRole(rid)
@@ -110,7 +111,10 @@ export default function ZbonReview() {
               <div className="grid3"><Row label={t('net')} k="net7" /><Row label={t('tax')} k="tax7" bad={bad7} /><Row label={t('gross')} k="gross7" /></div>
               <h3>{t('revenue19')}</h3>
               <div className="grid3"><Row label={t('net')} k="net19" /><Row label={t('tax')} k="tax19" bad={bad19} /><Row label={t('gross')} k="gross19" /></div>
+              <Row label={lang === 'de' ? '0 % (Gutschein einlösen / Gutscheinverkauf)' : '0 % (Gutschein einlösen / bán Gutschein, có thể âm)'} k="gross0" bad={badTotal} />
               <Row label={t('totalRevenue')} k="total" bad={badTotal} />
+              {!readOnly && badTotal && <button className="ghost small" style={{ minHeight: 30 }} onClick={() => set('gross0', r2(z.total - z.gross7 - z.gross19))}>
+                0 % = {eur(r2(z.total - z.gross7 - z.gross19))} ({lang === 'de' ? 'Rest zur Gesamtsumme' : 'phần còn lại cho khớp tổng'})</button>}
               {(bad7 || bad19 || badTotal) && <div className="alert err">{t('mismatch')}</div>}
             </div>
             <div className="card">
