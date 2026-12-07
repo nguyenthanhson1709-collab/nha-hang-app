@@ -88,7 +88,7 @@ export default function Home() {
         missing = daysOfMonth(p).filter((d) => d < today && !have.has(d) && (!r.opening_date || d >= r.opening_date))
       }
       const { data: review } = m
-        ? await supabase.from('nh_documents').select(DOC_SELECT).eq('restaurant_id', rid!).eq('status', 'uploaded').order('doc_date').limit(100)
+        ? await supabase.from('nh_documents').select(DOC_SELECT).eq('restaurant_id', rid!).eq('status', 'uploaded').order('doc_date').limit(1000)
         : { data: [] }
       const { data: mine } = !m
         ? await supabase.from('nh_documents').select('*, nh_document_payments(*)').eq('restaurant_id', rid!).eq('created_by', profile.id).order('created_at', { ascending: false }).limit(30)
