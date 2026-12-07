@@ -40,7 +40,11 @@ export function QuickReview({ docs, rid, onDone }: { docs: Doc[]; rid: string; o
   const { lang } = useLang()
   const [busy, setBusy] = useState<string | null>(null)
   const [gone, setGone] = useState<Set<string>>(new Set())
-  const rows = useMemo(() => docs.filter((d) => !gone.has(d.id)).map((d) => ({ d, ...check(d) })), [docs, gone])
+  // Hoá đơn có lỗi (thuế lệch, tổng dòng lệch…) hoặc chưa duyệt được luôn nằm trên cùng (người dùng 07.12.2026)
+  const rows = useMemo(() => {
+    const rank = (x: ReturnType<typeof check>) => x.problems.length ? 0 : !x.canApprove ? 1 : 2
+    return docs.filter((d) => !gone.has(d.id)).map((d) => ({ d, ...check(d) })).sort((a, b) => rank(a) - rank(b))
+  }, [docs, gone])
   const clean = rows.filter((x) => x.canApprove && !x.problems.length)
   const old = (d: Doc) => d.doc_date < new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10)
   const [sel, setSel] = useState<Set<string>>(new Set())
