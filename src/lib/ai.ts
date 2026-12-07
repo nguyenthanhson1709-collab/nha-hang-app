@@ -1,7 +1,7 @@
 // Đọc hoá đơn / Z-Bon bằng AI qua edge function nh-read. Lỗi hoặc chưa có khoá -> trả null để dùng bộ đọc miễn phí.
 import { supabase, BUCKET } from './supabase'
 import { r2 } from './format'
-import { flipNegative, repairTaxes } from './lines'
+import { flipNegative, repairTaxes, taxesBad, taxesFromLines } from './lines'
 import { shrinkImage, unlockPdf, type ParsedInvoice, type ParsedZ } from './ocr'
 
 async function toB64(b: Blob): Promise<string> {
@@ -77,6 +77,8 @@ export let lastAiError = ''
 export async function aiReadInvoice(rid: string, files: { blob: Blob; type: string }[]): Promise<ParsedInvoice | null> {
   const r = await call<ParsedInvoice>('invoice', rid, files)
   if (!r) return null
+  // Dự phòng khi máy chủ chưa trả doc_type: Kontoauszug của ngân hàng (không số HĐ, không bảng thuế)
+  if (!r.doc_type && /(volksbank|sparkasse|commerzbank|deutsche bank|postbank|hypovereinsbank|\bdkb\b|\bn26\b|\bing\b|kontoauszug|ums[aä]tze)/i.test(r.supplier || '') && !r.invoice_no && !(r.taxes || []).some((t) => t.tax)) r.doc_type = 'bank_statement'
   r.gross = r2(r.gross || 0)
   r.taxes = (r.taxes || []).filter((t) => t.gross || t.net).map((t) => ({ rate: t.rate, net: r2(t.net), tax: r2(t.tax), gross: r2(t.gross) }))
   r.lines = r.lines || [] // giữ giá dòng như in trên hoá đơn (Netto hoặc Brutto)
@@ -84,16 +86,46 @@ export async function aiReadInvoice(rid: string, files: { blob: Blob; type: stri
   if (fl) Object.assign(r, fl, { is_credit: true })
   if (r.is_credit) { r.gross = Math.abs(r.gross); r.taxes = r.taxes.map((t) => ({ ...t, net: Math.abs(t.net), tax: Math.abs(t.tax), gross: Math.abs(t.gross) })) }
   r.taxes = repairTaxes(r.taxes, r.is_credit ? r.lines.map((l) => ({ ...l, total: Math.abs(Number(l.total)) })) : r.lines, r.gross)
+  // Vẫn lệch (vd. Thanh Asia in mã A/B cạnh từng dòng, AI đọc sai khối MwSt): tính thuế từ dòng hàng nếu dòng hàng khớp tổng
+  if (taxesBad(r.taxes, r.gross) || (!r.taxes.length && r.lines.length)) {
+    const fromLines = taxesFromLines(r.is_credit ? r.lines.map((l) => ({ ...l, total: Math.abs(Number(l.total)) })) : r.lines, r.gross)
+    if (fromLines?.length) r.taxes = fromLines
+  }
   return r
 }
 
-export async function aiReadZbon(rid: string, files: { blob: Blob; type: string }[]): Promise<ParsedZ | null> {
-  const r = await call<ParsedZ>('zbon', rid, files)
+/** Z tổng (nhiều ngày / cả tháng): không phải Z-Bon ngày, chỉ lưu vào thư mục Z-Bon, không vào Kassenbuch */
+export type ZPeriod = { from: string | null; to: string | null }
+type RawZ = ParsedZ & { report_type?: string; period_from?: string | null; period_to?: string | null }
+const isDay = (s: string | null | undefined) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s)
+
+export async function aiReadZbonFull(rid: string, files: { blob: Blob; type: string }[]): Promise<{ z: ParsedZ; period: ZPeriod | null } | null> {
+  const r = await call<RawZ>('zbon', rid, files)
   if (!r) return null
-  return { ...r, details: {} }
+  const { report_type, period_from, period_to, ...z } = r
+  const from = isDay(period_from) ? period_from! : null, to = isDay(period_to) ? period_to! : null
+  const multi = report_type === 'period' || (!!from && !!to && from !== to)
+  return { z: { ...z, details: {} }, period: multi ? { from, to } : null }
 }
 
-export type Segment = { start_page: number; end_page: number; supplier: string | null; invoice_no: string | null }
+export async function aiReadZbon(rid: string, files: { blob: Blob; type: string }[]): Promise<ParsedZ | null> {
+  return (await aiReadZbonFull(rid, files))?.z ?? null
+}
+
+/** Lưu Z tổng vào thư mục Z-Bon (bảng nh_zbon_reports), không vào Kassenbuch */
+export async function saveZReport(rid: string, z: ParsedZ, period: ZPeriod, files: string[], src: string) {
+  const end = period.to || z.z_date
+  if (!end) throw new Error('Datum')
+  const { data, error } = await supabase.from('nh_zbon_reports').insert({
+    restaurant_id: rid, period: end.slice(0, 7), date_from: period.from, date_to: end, z_no: z.z_no,
+    gross7: z.gross7 || 0, gross19: z.gross19 || 0, gross0: z.gross0 || 0, total: z.total || 0,
+    cash_pos: z.cash_pos || 0, card_pos: z.card_pos || 0, tip: z.tip || 0, data: { ...z, src }, files,
+  }).select('id, period').single()
+  if (error) throw error
+  return data as { id: string; period: string }
+}
+
+export type Segment = { start_page: number; end_page: number; supplier: string | null; invoice_no: string | null; skip?: boolean }
 /** Chia một PDF nhiều hoá đơn thành từng hoá đơn (theo trang). null khi lỗi. */
 export async function aiSegment(rid: string, pdf: Blob, pages: number): Promise<Segment[] | null> {
   const r = await call<{ invoices: Segment[] }>('segment', rid, [{ blob: pdf, type: 'application/pdf' }], pages)

@@ -5,12 +5,12 @@ import { supabase, type Category, type PayMethod } from './supabase'
 import { r2 } from './format'
 import { aiReadInvoice, aiSegment, type Segment } from './ai'
 import { shrinkImage, unlockPdf } from './ocr'
-import { dupKey, findDuplicate, saveChildren, uploadFiles } from './data'
+import { dupKey, findDuplicate, isKbLocked, saveChildren, uploadFiles } from './data'
 import { categorizeLines } from './categorize'
 import { autoProblems } from './autocheck'
 
-export const MAX_PAGES = 200
-export const MAX_MB = 25
+export const MAX_PAGES = 1000 // người dùng 07.12.2026: file EC tháng > 200 trang; AI vẫn chia theo từng đoạn 20 trang
+export const MAX_MB = 100
 const CHUNK = 20 // số trang mỗi lần nhờ AI chia
 
 async function subPdf(src: PDFDocument, from: number, to: number): Promise<Blob> {
@@ -56,7 +56,7 @@ async function segmentAll(rid: string, src: PDFDocument, n: number, onProgress: 
   return all
 }
 
-export type BulkResult = { added: { supplier: string | null; date: string; gross: number; pages: string; ok: boolean }[]; skipped: { supplier: string | null; date: string; gross: number; pages: string; why: string }[] }
+export type BulkResult = { added: { supplier: string | null; date: string; gross: number; pages: string; ok: boolean; held?: boolean }[]; skipped: { supplier: string | null; date: string; gross: number; pages: string; why: string }[] }
 
 export async function bulkUpload(opts: {
   rid: string; file: File; folder: 'Bargeld' | 'Rechnungseingang'; period: string; categories: Category[]; onProgress: (s: string) => void
@@ -73,10 +73,13 @@ export async function bulkUpload(opts: {
 
   async function one(sg: Segment) {
     const pages = sg.start_page === sg.end_page ? `S. ${sg.start_page}` : `S. ${sg.start_page}–${sg.end_page}`
+    // Kontoauszug / Umsatzliste ngân hàng: không phải hoá đơn, bỏ qua không đọc
+    if (sg.skip) { res.skipped.push({ supplier: sg.supplier, date: '', gross: 0, pages, why: 'bank' }); return }
     const part = await subPdf(src, sg.start_page, sg.end_page)
     const pi = await aiReadInvoice(rid, [{ blob: part, type: 'application/pdf' }])
     const date = pi?.doc_date || `${period}-01`
     if (!pi) { res.skipped.push({ supplier: sg.supplier, date, gross: 0, pages, why: 'AI' }); return }
+    if (pi.doc_type === 'bank_statement') { res.skipped.push({ supplier: pi.supplier, date: '', gross: 0, pages, why: 'bank' }); return }
     const gross = r2(pi.gross || pi.taxes.reduce((s, x) => s + x.gross, 0))
     const key = dupKey({ supplier: pi.supplier, invoice_no: pi.invoice_no, doc_date: date, gross })
     if ((key && known.has(key)) || await findDuplicate(rid, pi.supplier, date, gross, undefined, pi.invoice_no)) {
@@ -86,7 +89,9 @@ export async function bulkUpload(opts: {
     // Bargeld = trả tiền mặt; Rechnung = thẻ nếu hoá đơn ghi thẻ, còn lại chuyển khoản
     const payment: PayMethod = folder === 'Bargeld' ? 'cash' : pi.payment === 'card' ? 'card' : 'transfer'
     const files = await uploadFiles(rid, date, [part], ['rechnung.pdf'])
-    const ok = autoProblems(pi, payment).length === 0
+    // Tiền mặt vào tháng Kassenbuch đã khoá: để Chờ kiểm tra, mở khoá rồi duyệt
+    const held = payment === 'cash' && await isKbLocked(rid, date.slice(0, 7))
+    const ok = !held && autoProblems(pi, payment).length === 0
     const { data: doc, error } = await supabase.from('nh_documents').insert({
       restaurant_id: rid, kind: 'purchase', is_credit: !!pi.is_credit, ref_invoice_no: pi.is_credit ? pi.ref_invoice_no || null : null, status: ok ? 'reviewed' : 'uploaded', doc_date: date, period: date.slice(0, 7),
       supplier: pi.supplier, invoice_no: pi.invoice_no, seller_tax_id: pi.seller_tax_id, gross, files,
@@ -101,7 +106,7 @@ export async function bulkUpload(opts: {
     await saveChildren(doc.id, [{ method: payment, amount: gross }], pi.taxes,
       pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: cids[i] })),
       false)
-    res.added.push({ supplier: pi.supplier, date, gross, pages, ok })
+    res.added.push({ supplier: pi.supplier, date, gross, pages, ok, held })
   }
 
   // Đọc tối đa 3 hoá đơn cùng lúc
@@ -119,7 +124,7 @@ export async function bulkUpload(opts: {
   return res
 }
 
-export type ZBulkResult = { added: { date: string; total: number; src: string; warn: boolean }[]; skipped: { src: string; date: string; why: string }[] }
+export type ZBulkResult = { added: { date: string; total: number; src: string; warn: boolean }[]; skipped: { src: string; date: string; why: string }[]; reports: { from: string | null; to: string; total: number; src: string }[] }
 
 /** Tải nhiều Z-Bon (ảnh hoặc PDF, PDF nhiều ngày được tách theo ngày) -> lưu thẳng vào nh_zbons để viết Kassenbuch */
 export async function bulkZbon(opts: { rid: string; files: File[]; onProgress: (s: string) => void }): Promise<ZBulkResult> {
@@ -135,16 +140,25 @@ export async function bulkZbon(opts: { rid: string; files: File[]; onProgress: (
     if (n > MAX_PAGES) throw new Error(`${f.name} > ${MAX_PAGES} Seiten`)
     if (n === 1) { parts.push({ blob: fu, type: 'application/pdf', name: 'zbon.pdf', src: f.name }); continue }
     for (const sg of await segmentAll(rid, src, n, onProgress))
-      parts.push({ blob: await subPdf(src, sg.start_page, sg.end_page), type: 'application/pdf', name: 'zbon.pdf', src: `${f.name} S. ${sg.start_page}${sg.end_page > sg.start_page ? '–' + sg.end_page : ''}` })
+      if (!sg.skip) parts.push({ blob: await subPdf(src, sg.start_page, sg.end_page), type: 'application/pdf', name: 'zbon.pdf', src: `${f.name} S. ${sg.start_page}${sg.end_page > sg.start_page ? '–' + sg.end_page : ''}` })
   }
-  const { aiReadZbon } = await import('./ai')
-  const res: ZBulkResult = { added: [], skipped: [] }
+  const { aiReadZbonFull, saveZReport } = await import('./ai')
+  const res: ZBulkResult = { added: [], skipped: [], reports: [] }
   let next = 0, done = 0
   const worker = async () => {
     while (next < parts.length) {
       const p = parts[next++]
       try {
-        const z = await aiReadZbon(rid, [{ blob: p.blob, type: p.type }])
+        const full = await aiReadZbonFull(rid, [{ blob: p.blob, type: p.type }])
+        const z = full?.z
+        // Z tổng (cả tháng / nhiều ngày): chỉ lưu vào thư mục Z-Bon, không vào Kassenbuch
+        if (z && full?.period && (full.period.to || z.z_date)) {
+          const end = (full.period.to || z.z_date)!
+          const fl = await uploadFiles(rid, end, [p.blob], [p.name])
+          await saveZReport(rid, z, full.period, fl, p.src)
+          res.reports.push({ from: full.period.from, to: end, total: Number(z.total) || 0, src: p.src })
+          continue
+        }
         if (!z || !z.z_date || !/^\d{4}-\d{2}-\d{2}$/.test(z.z_date)) { res.skipped.push({ src: p.src, date: '', why: 'AI' }); continue }
         const { data: ex } = await supabase.from('nh_zbons').select('id').eq('restaurant_id', rid).eq('z_date', z.z_date).limit(1)
         if (ex?.length) { res.skipped.push({ src: p.src, date: z.z_date, why: 'dup' }); continue }

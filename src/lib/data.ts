@@ -106,6 +106,12 @@ export async function balanceBefore(rid: string, date: string, opening: number) 
   return data?.[0] ? Number(data[0].saldo) : opening
 }
 
+/** Kassenbuch tháng đã khoá? (hoá đơn tiền mặt vào tháng khoá phải để Chờ kiểm tra, mở khoá rồi duyệt) */
+export async function isKbLocked(rid: string, period: string) {
+  const { data } = await supabase.from('nh_periods').select('period').eq('restaurant_id', rid).eq('period', period).limit(1)
+  return !!data?.length
+}
+
 export async function lockedPeriods(rid: string) {
   const { data } = await supabase.from('nh_periods').select('period, locked_at').eq('restaurant_id', rid)
   return new Set((data || []).map((x) => x.period as string))

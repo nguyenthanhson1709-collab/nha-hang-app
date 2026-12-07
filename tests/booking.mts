@@ -226,5 +226,28 @@ const bkD = await as(PU, () => q(`delete from nh_bk_blocks returning id`))
 ok(err(bkD) || (bkD as unknown[]).length === 0, 'Nhân viên PIN không mở lại được giờ đã đóng')
 ok(!err(await as(OU, () => q(`delete from nh_bk_blocks where id = $1`, [(bkO as { id: string }[])[0].id]))), 'Chủ mở lại được')
 
+// 050: nhân viên đổi số khách của đơn đã đặt (cùng ngày giờ) không cần chủ
+await db.exec(mig('050_nh_bk_staff_party_change.sql'))
+await db.exec(mig('050_nh_bk_staff_party_change.sql')) // chạy lại được
+await db.exec(`update nh_bk_settings set peak_enabled = true where restaurant_id = '${A}'; insert into nh_bk_peak_rules(restaurant_id, days, start_time, end_time, max_guests, block_min) values ('${A}', '{0,1,2,3,4,5,6}', '17:00', '21:00', 20, 60)`)
+const nb = await save(OU, 2, true) as string
+ok(!err(await save(PU, 30, false, nb)), 'Nhân viên PIN đổi số khách đơn đã đặt (cùng giờ) dù vượt giới hạn')
+ok(msg(await save(PU, 40, false, nb, ['t41'], '18:20')) === 'full', 'Nhân viên PIN dời giờ mà vượt giới hạn thì vẫn bị chặn')
+ok(msg(await save(PU, 30)) === 'full', 'Nhân viên PIN tạo đơn mới vượt giới hạn vẫn bị chặn')
+
+// 051: ảnh thực đơn cho từng đơn
+await db.exec(mig('051_nh_bk_menu_files.sql'))
+await db.exec(mig('051_nh_bk_menu_files.sql')) // chạy lại được
+const mf = await as(PU, () => q(`select nh_bk_set_menu($1, $2) f`, [nb, [`${A}/${nb}/a.jpg`, `${A}/khac/b.jpg`, `${B}/${nb}/c.jpg`]]))
+ok(!err(mf) && JSON.stringify((mf as { f: string[] }[])[0].f) === JSON.stringify([`${A}/${nb}/a.jpg`]), 'Nhân viên PIN gắn ảnh thực đơn, đường dẫn lạ bị bỏ')
+ok(err(await as(X, () => q(`select nh_bk_set_menu($1, '{}')`, [nb]))), 'Người quán khác không gắn ảnh được')
+await db.exec(mig('052_nh_bk_menu_owner.sql'))
+await db.exec(mig('052_nh_bk_menu_owner.sql')) // chạy lại được
+ok(err(await as(PU, () => q(`select nh_bk_set_menu($1, '{}')`, [nb]))), 'Sau 052: nhân viên PIN không sửa ảnh thực đơn được')
+const mOwn = await as(OU, () => q(`select nh_bk_set_menu($1, $2) f`, [nb, [`${A}/${nb}/z.jpg`]]))
+ok(!err(mOwn) && (mOwn as { f: string[] }[])[0].f.length === 1, 'Sau 052: PIN vai trò chủ gắn ảnh được')
+const pr = await as(PU, () => q(`select menu_files from nh_bk_bookings where id=$1`, [nb]))
+ok(!err(pr) && (pr as { menu_files: string[] }[])[0].menu_files.length === 1, 'Nhân viên PIN vẫn xem được ảnh')
+
 console.log(fails ? `\n${fails} lỗi` : '\nTất cả đạt')
 process.exit(fails ? 1 : 0)

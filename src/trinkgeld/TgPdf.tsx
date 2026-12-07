@@ -4,6 +4,8 @@ import { createElement } from 'react'
 import type { Company } from '../hoadon/types'
 import { trimLogoUrl } from '../hoadon/logo'
 import type { Line, Payment, Settlement } from './api'
+import { supabase } from '../lib/supabase'
+import { HR_BUCKET } from '../lib/hr'
 import { deMonth, dmy, ermittlung, fmtEur, fmtH, isFinal, ROUNDING, STATUS } from './calc'
 
 const MM = 2.835
@@ -34,6 +36,7 @@ const s = StyleSheet.create({
   tf: { flexDirection: 'row', paddingVertical: 5, paddingHorizontal: 4, borderTopWidth: 1.2, borderTopColor: NAVY, fontFamily: 'Helvetica-Bold' },
   cNr: { width: 8 * MM }, cName: { flex: 1, paddingRight: 4 }, cH: { width: 20 * MM, textAlign: 'right' }, cAmt: { width: 24 * MM, textAlign: 'right' },
   cDate: { width: 26 * MM, paddingLeft: 6, textAlign: 'center' }, cSig: { width: 42 * MM, marginLeft: 3 * MM },
+  sigImg: { height: 8 * MM, maxWidth: 40 * MM, objectFit: 'contain', objectPosition: 'left bottom', marginBottom: -1.5 * MM },
   sigLine: { borderBottomWidth: 0.8, borderBottomColor: '#999', height: 7 * MM },
   sub: { fontSize: 7.5, color: MUTED },
   signRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 * MM },
@@ -47,13 +50,28 @@ const s = StyleSheet.create({
   pageNum: { position: 'absolute', top: 297 * MM - 9 * MM, left: SIDE, right: SIDE, textAlign: 'center', fontSize: 7.5, color: '#888' },
 })
 
-export interface TgPdfProps { company: Company; s: Settlement; lines: Line[]; payments: Payment[]; restaurantName: string; storno?: Settlement | null }
+export interface TgPdfProps { company: Company; s: Settlement; lines: Line[]; payments: Payment[]; restaurantName: string; storno?: Settlement | null; sigs?: Record<string, string> }
+
+const toDataUrl = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = no; r.readAsDataURL(b) })
+/** Chữ ký điện tử lưu trong hồ sơ nhân viên (nh_employees.signature) → data URL theo employee_id */
+export async function loadSignatures(ids: (string | null)[]): Promise<Record<string, string>> {
+  const want = [...new Set(ids.filter(Boolean) as string[])]
+  if (!want.length) return {}
+  const { data } = await supabase.from('nh_employees').select('id, signature').in('id', want).not('signature', 'is', null)
+  const out: Record<string, string> = {}
+  await Promise.all(((data || []) as { id: string; signature: string }[]).map(async (x) => {
+    if (x.signature.startsWith('data:')) { out[x.id] = x.signature; return }
+    const r = await supabase.storage.from(HR_BUCKET).download(x.signature)
+    if (r.data) out[x.id] = await toDataUrl(r.data)
+  }))
+  return out
+}
 
 function KV({ l, v, b }: { l: string; v: string; b?: boolean }) {
   return <View style={s.kv} wrap={false}><Text style={b ? s.kvB : undefined}>{l}</Text><Text style={b ? s.kvB : undefined}>{v}</Text></View>
 }
 
-export function TgPdf({ company, s: st, lines, payments, restaurantName }: TgPdfProps) {
+export function TgPdf({ company, s: st, lines, payments, restaurantName, sigs = {} }: TgPdfProps) {
   const e = ermittlung(st)
   const active = payments.filter((p) => !p.cancelled_at)
   const paidOf = (l: Line) => active.filter((p) => p.line_id === l.id || (l.employee_id && p.employee_id === l.employee_id))
@@ -121,7 +139,10 @@ export function TgPdf({ company, s: st, lines, payments, restaurantName }: TgPdf
                 <Text style={s.cH}>{fmtH(l.minutes, false)}</Text>
                 <Text style={s.cAmt}>{fmtEur(l.amount_cents, false)}</Text>
                 <Text style={s.cDate}>{ps.map((p) => dmy(p.paid_on)).filter((v, j, a) => a.indexOf(v) === j).join('\n')}</Text>
-                <View style={s.cSig}><View style={s.sigLine} /></View>
+                <View style={s.cSig}>
+                  {/* Chữ ký điện tử chỉ ở dòng đã ghi nhận chi trả thực tế */}
+                  {ps.length > 0 && l.employee_id && sigs[l.employee_id] ? <View style={{ ...s.sigLine, justifyContent: 'flex-end' }}><Image style={s.sigImg} src={sigs[l.employee_id]} /></View> : <View style={s.sigLine} />}
+                </View>
               </View>
             )
           })}
@@ -184,12 +205,13 @@ export function TgPdf({ company, s: st, lines, payments, restaurantName }: TgPdf
 
 export async function renderTgPdf(p: TgPdfProps): Promise<Blob> {
   const company = p.company.logo_url ? { ...p.company, logo_url: await trimLogoUrl(p.company.logo_url) } : p.company
+  const sigs = p.sigs ?? await loadSignatures(p.lines.map((l) => l.employee_id)).catch(() => ({}))
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return pdf(createElement(TgPdf, { ...p, company }) as any).toBlob()
+  return pdf(createElement(TgPdf, { ...p, company, sigs }) as any).toBlob()
 }
 
 /** Auszahlungsbeleg (Quittung) für eine einzelne Auszahlung */
-export function ReceiptPdf({ company, s: st, line, payment }: { company: Company; s: Settlement; line: Line; payment: Payment }) {
+export function ReceiptPdf({ company, s: st, line, payment, sig }: { company: Company; s: Settlement; line: Line; payment: Payment; sig?: string }) {
   const name = [line.first_name, line.last_name].filter(Boolean).join(' ')
   return (
     <Document title={`Auszahlungsbeleg ${st.beleg_no} ${name}`} author={company.name}>
@@ -210,7 +232,10 @@ export function ReceiptPdf({ company, s: st, line, payment }: { company: Company
         <Text style={s.note}>Hiermit bestätige ich den Erhalt des oben genannten Trinkgeldbetrags.</Text>
         <View style={{ ...s.signRow, marginTop: 10 * MM }} wrap={false}>
           <View style={s.signBox}><View style={s.signLine} /><Text style={s.signLbl}>Ort, Datum</Text></View>
-          <View style={s.signBox}><View style={s.signLine} /><Text style={s.signLbl}>Unterschrift Mitarbeiter/in</Text></View>
+          <View style={s.signBox}>
+            {sig ? <View style={{ ...s.signLine, justifyContent: 'flex-end' }}><Image style={{ height: 11 * MM, maxWidth: 60 * MM, objectFit: 'contain', objectPosition: 'left bottom', marginBottom: -1.5 * MM }} src={sig} /></View> : <View style={s.signLine} />}
+            <Text style={s.signLbl}>Unterschrift Mitarbeiter/in</Text>
+          </View>
         </View>
         <Text style={{ ...s.pageNum, top: undefined, bottom: 5 * MM }} fixed>{[company.name, company.street, [company.zip, company.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</Text>
       </Page>
@@ -219,6 +244,7 @@ export function ReceiptPdf({ company, s: st, line, payment }: { company: Company
 }
 export async function renderReceipt(p: { company: Company; s: Settlement; line: Line; payment: Payment }): Promise<Blob> {
   const company = p.company.logo_url ? { ...p.company, logo_url: await trimLogoUrl(p.company.logo_url) } : p.company
+  const sig = !p.payment.cancelled_at ? (await loadSignatures([p.line.employee_id]).catch(() => ({} as Record<string, string>)))[p.line.employee_id || ''] : undefined
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return pdf(createElement(ReceiptPdf, { ...p, company }) as any).toBlob()
+  return pdf(createElement(ReceiptPdf, { ...p, company, sig }) as any).toBlob()
 }

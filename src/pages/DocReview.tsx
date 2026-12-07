@@ -6,9 +6,11 @@ import { supabase, errMsg, signedUrl, BUCKET, type Doc, type Line, type PayMetho
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
 import { dmy, eur, monthLabel, normName, r2 } from '../lib/format'
-import { deleteDoc, findDuplicate, folderParts, getDoc, invKey, lockedPeriods, saveChildren } from '../lib/data'
+import { deleteDoc, findDuplicate, folderParts, getDoc, invKey, lockedPeriods, saveChildren, uploadFiles } from '../lib/data'
+import { compressImage, unlockPdf } from '../lib/ocr'
+import { dropProps } from '../lib/drop'
 import { guessCategory, loadMemory, remember } from '../lib/categorize'
-import { flipNegative, linesBasis, linesToNet } from '../lib/lines'
+import { flipNegative, linesBasis, linesToNet, taxesFromLines } from '../lib/lines'
 import { docPdf } from '../lib/pdf'
 import { aiReadInvoice } from '../lib/ai'
 import { Money, PayTag, Sheet, Spinner, Top, toast, useRestaurant, ComboInput } from '../components/ui'
@@ -30,7 +32,8 @@ export default function DocReview() {
 
   const [doc, setDoc] = useState<Doc | null>(null)
   const [urls, setUrls] = useState<{ path: string; url: string; pdf: boolean }[]>([])
-  const [locked, setLocked] = useState(false)
+  // Kassenbuch khoá: hoá đơn tiền mặt đã duyệt của tháng đó chỉ xem; lưu tiền mặt vào tháng khoá thì báo mở khoá
+  const [lockSet, setLockSet] = useState<Set<string>>(new Set())
   const [f, setF] = useState({ supplier: '', doc_date: '', invoice_no: '', seller_tax_id: '', note: '', gross: 0, kind: 'purchase' as 'purchase' | 'sales', is_credit: false, ref_invoice_no: '' })
   const [taxes, setTaxes] = useState<TaxRow[]>([])
   const [lines, setLines] = useState<Line[]>([])
@@ -42,6 +45,7 @@ export default function DocReview() {
   const [dupId, setDupId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [rereading, setRereading] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [remembered, setRemembered] = useState<Set<number>>(new Set())
   // Gutschrift ↔ hoá đơn gốc (hàng trả lại): so theo số hoá đơn, số ngắn khớp phần cuối số dài ("7839607" = "26-008-7839607")
   const [refDocs, setRefDocs] = useState<Doc[]>([])
@@ -84,13 +88,14 @@ export default function DocReview() {
         const cash = pays.find((p) => p.method === 'cash'), other = pays.find((p) => p.method !== 'cash')
         setPayMode('mixed'); setMix({ cash: Number(cash?.amount || 0), other: Number(other?.amount || 0), otherMethod: other?.method || 'card' })
       }
-      setLocked((await lockedPeriods(d.restaurant_id)).has(d.period))
+      setLockSet(await lockedPeriods(d.restaurant_id))
       setUrls(await Promise.all(d.files.map(async (p) => ({ path: p, url: await signedUrl(p), pdf: /\.pdf$/i.test(p) }))))
       const { data: s } = await supabase.from('nh_suppliers').select('name').order('name')
       setSuppliers((s || []).map((x) => x.name))
     })().catch((e) => toast(errMsg(e)))
   }, [id]) // eslint-disable-line
 
+  const locked = !!doc && doc.status === 'reviewed' && lockSet.has(doc.period) && (doc.nh_document_payments || []).some((p) => p.method === 'cash' && Number(p.amount) !== 0)
   const readOnly = !m || locked
   const taxSum = r2(taxes.reduce((s, x) => s + x.gross, 0))
   const lineSum = r2(lines.reduce((s, x) => s + x.total, 0))
@@ -125,6 +130,8 @@ export default function DocReview() {
     if (!doc) return
     if (!payMode) { toast(t('mustChoosePayment')); return }
     if (payBad) { toast(t('paymentSumMismatch')); return }
+    const np = f.doc_date.slice(0, 7)
+    if (lockSet.has(np) && payments.some((p) => p.method === 'cash' && p.amount !== 0)) { alert(t('kbLockedSave', { m: monthLabel(np) })); return }
     if (!force) {
       const dup = await findDuplicate(doc.restaurant_id, f.supplier, f.doc_date, f.gross, doc.id, f.invoice_no)
       if (dup) { setDupId(dup); return }
@@ -151,12 +158,12 @@ export default function DocReview() {
   }
 
   // Đọc lại dòng hàng bằng AI (lấy đủ số lượng, đơn vị, giá/đơn vị như in trên hoá đơn). Giữ nhóm đã chọn theo tên hàng.
-  async function rereadLines() {
+  async function rereadLines(paths?: string[]) {
     if (!doc || !rid) return
-    if (lines.length && !confirm(lang === 'de' ? 'Positionen neu lesen? Die aktuellen Positionen werden ersetzt.' : 'Đọc lại dòng hàng từ ảnh hoá đơn? Các dòng hiện tại sẽ được thay.')) return
+    if (!paths && lines.length && !confirm(lang === 'de' ? 'Positionen neu lesen? Die aktuellen Positionen werden ersetzt.' : 'Đọc lại dòng hàng từ ảnh hoá đơn? Các dòng hiện tại sẽ được thay.')) return
     setRereading(true)
     try {
-      const files = await Promise.all(doc.files.map(async (p) => {
+      const files = await Promise.all((paths || doc.files).filter((p) => !/\.xml$/i.test(p)).map(async (p) => {
         const { data, error } = await supabase.storage.from(BUCKET).download(p)
         if (error || !data) throw error || new Error('download')
         return { blob: data, type: data.type || (/\.pdf$/i.test(p) ? 'application/pdf' : 'image/jpeg') }
@@ -174,6 +181,29 @@ export default function DocReview() {
       setRemembered(new Set()); setPick(new Set()); setOpenLines(true)
       toast(lang === 'de' ? 'Neu gelesen – bitte prüfen und Speichern' : 'Đã đọc lại, kiểm tra rồi bấm Lưu')
     } catch (e) { toast(errMsg(e)) } finally { setRereading(false) }
+  }
+
+  // Thêm trang bị thiếu (ảnh/PDF) vào hoá đơn đã có, rồi cho AI đọc lại dòng hàng từ tất cả các trang (người dùng 07.12.2026)
+  async function addPages(fl: FileList | null) {
+    if (!fl || !doc || !rid) return
+    const list = Array.from(fl).filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
+    if (!list.length) { toast(lang === 'de' ? 'Nur Bilder oder PDF' : 'Chỉ nhận ảnh hoặc PDF'); return }
+    setAdding(true)
+    try {
+      const blobs: Blob[] = [], names: string[] = []
+      for (const f of list) {
+        if (f.type.startsWith('image/')) { blobs.push(await compressImage(f)); names.push(f.name.replace(/\.\w+$/, '') + '.jpg') }
+        else { let b: Blob = f; try { b = await unlockPdf(f) } catch { /* giữ file gốc */ } blobs.push(b); names.push(f.name) }
+      }
+      const added = await uploadFiles(rid, doc.doc_date, blobs, names)
+      const all = [...doc.files, ...added]
+      const { error } = await supabase.from('nh_documents').update({ files: all }).eq('id', doc.id)
+      if (error) throw error
+      setDoc({ ...doc, files: all })
+      setUrls([...urls, ...await Promise.all(added.map(async (p) => ({ path: p, url: await signedUrl(p), pdf: /\.pdf$/i.test(p) })))])
+      toast(lang === 'de' ? `${added.length} Seite(n) hinzugefügt` : `Đã thêm ${added.length} trang`)
+      if (confirm(lang === 'de' ? 'Positionen jetzt aus allen Seiten neu lesen? Die aktuellen Positionen werden ersetzt.' : 'Cho AI đọc lại dòng hàng từ tất cả các trang? Các dòng hiện tại sẽ được thay.')) await rereadLines(all)
+    } catch (e) { toast(errMsg(e)) } finally { setAdding(false) }
   }
 
   async function del() {
@@ -203,13 +233,20 @@ export default function DocReview() {
         right={<button onClick={async () => { const b = await docPdf(await getDoc(doc.id), r, categories); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `Beleg_${doc.doc_date}_${(doc.supplier || '').replace(/\W+/g, '_')}.pdf`; a.click() }}>PDF</button>} />
       <div className="page review">
         <div className="img-col">
+          {!readOnly && (
+            <label className="btn block drop" style={{ marginBottom: 8 }} {...dropProps((fl) => addPages(fl), adding)}>
+              {adding ? '… ' + t('reading') : `➕ ${lang === 'de' ? 'Seite hinzufügen (Foto/PDF)' : 'Thêm trang (ảnh/PDF)'}`}
+              <span className="drop-hint">{t('dropHint')}</span>
+              <input type="file" hidden multiple accept="image/*,application/pdf" disabled={adding} onChange={(e) => { addPages(e.target.files); e.target.value = '' }} />
+            </label>
+          )}
           {urls.map((u) => u.pdf
             ? <div key={u.path}><a className="btn block" href={u.url} target="_blank" rel="noreferrer">📄 PDF {t('original')}</a><PdfPreview url={u.url} /></div>
             : /\.xml$/i.test(u.path) ? <a key={u.path} className="btn block" href={u.url} target="_blank" rel="noreferrer">E-Rechnung (XML)</a>
             : <a key={u.path} href={u.url} target="_blank" rel="noreferrer"><img src={u.url} alt="" style={{ marginBottom: 8 }} /></a>)}
         </div>
         <div>
-          {locked && <div className="alert warn">🔒 {t('locked')} ({monthLabel(doc.period)})</div>}
+          {locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(doc.period)} · {t('lockedHint')}</div>}
           {doc.period !== doc.doc_date.slice(0, 7) && <div className="alert warn">{t('bookedIn')} {monthLabel(doc.period)}</div>}
           {!m && <div className="alert ok">{t('staffNote')}</div>}
           <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0 }}>
@@ -272,6 +309,11 @@ export default function DocReview() {
                 </div>
               </label>
               {taxBad && <div className="alert err">{t('mismatch')}</div>}
+              {taxBad && !readOnly && (() => {
+                const fl = taxesFromLines(lines, f.gross)
+                return fl ? <button className="ghost small" style={{ minHeight: 30, marginTop: 4 }} onClick={() => setTaxes(fl)}>
+                  🧮 {lang === 'de' ? 'MwSt aus Positionen berechnen' : 'Tính thuế từ dòng hàng'}: {fl.map((x) => `${x.rate}% ${eur(x.gross)}`).join(' · ')}</button> : null
+              })()}
             </div>
 
             <div className="card">
@@ -303,7 +345,7 @@ export default function DocReview() {
                 {noCat > 0 && <span className="tag err" style={{ marginLeft: 'auto', marginRight: 8 }}>{noCat} {t('noCat')}</span>}
                 <span className={`small ${linesBad ? 'kb-out' : 'muted'}`}>Σ {eur(lineSum)}{basis === 'net' && ' Netto'}</span></button>
               {basis === 'net' && <div className="small muted" style={{ marginTop: 4 }}>{t('linesNet')}: {eur(lineSum)} + MwSt {eur(vatSum)} = <b>{eur(r2(lineSum + vatSum))}</b> Brutto</div>}
-              {!readOnly && doc.files.length > 0 && <button className="ghost small" style={{ minHeight: 30, marginTop: 4 }} disabled={rereading} onClick={rereadLines}>
+              {!readOnly && doc.files.length > 0 && <button className="ghost small" style={{ minHeight: 30, marginTop: 4 }} disabled={rereading} onClick={() => rereadLines()}>
                 {rereading ? '… ' + t('reading') : `🔄 ${lang === 'de' ? 'Positionen neu lesen (Menge, Einheit, Preis)' : 'Đọc lại dòng hàng (số lượng, đơn vị, giá)'}`}</button>}
               {basis === 'gross' && !readOnly && taxes.some((x) => x.rate > 0) && lines.length > 0 && <div className="small muted" style={{ marginTop: 4 }}>
                 {t('linesGross')} <button className="ghost small" style={{ minHeight: 30 }} onClick={() => setLines(linesToNet(lines, taxes))}>{t('toNet')}</button></div>}

@@ -134,6 +134,7 @@ textarea{resize:vertical;min-height:70px}
 .stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:110px}
 .stat small{display:block;color:var(--muted);font-size:12px}
 .stat b{font-size:20px;font-family:var(--font-display);font-variant-numeric:tabular-nums}
+@media (max-width:600px){.stats{flex-wrap:nowrap;gap:8px}.stat{flex:1 1 0;min-width:0;padding:8px 10px}.stat small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 11px;font-size:13px}
 .chip[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
@@ -941,6 +942,24 @@ html[data-season=xmas] .gp-n.on{background:linear-gradient(180deg,#ff5a4f,#c8161
 .blk-form .f.grow{flex:1 1 180px}
 /* tên khách luôn hiện đủ (xuống dòng thay vì cắt "…"), ví dụ trên iPad mini (chủ quán 28.11.2026) */
 .row .who b,.row .who b .nm,.who b .nm{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;line-height:1.25}
+.mnu-grid{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.mnu-it{position:relative;width:84px;height:84px;border-radius:10px;overflow:hidden;border:1px solid rgba(127,127,127,.35)}
+.mnu-it a{display:block;width:100%;height:100%}.mnu-it img{width:100%;height:100%;object-fit:cover;display:block}
+.mnu-doc{display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-weight:700}
+.mnu-x{position:absolute;top:3px;right:3px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;border:0;background:rgba(0,0,0,.65);color:#fff;font-size:14px;line-height:24px;cursor:pointer}
+.mnu-x.ask{background:#c0392b}
+.mnu-add{display:flex;align-items:center;justify-content:center;min-width:84px;height:84px;padding:0 12px;border:2px dashed rgba(127,127,127,.5);border-radius:10px;cursor:pointer;font-weight:600;text-align:center}
+.mnu-box.over .mnu-add{border-color:currentColor;background:rgba(127,127,127,.12)}
+.mnu-ic{margin-left:6px;font-size:13px}
+.mnu-btn{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:4px 10px;border-radius:999px;border:1px solid var(--accent,#f0a020);background:transparent;color:var(--accent,#f0a020);font:inherit;font-size:13px;font-weight:700;cursor:pointer;vertical-align:middle;white-space:nowrap}
+.mnu-btn.cell{display:none}
+@media (max-width:560px){.row .mnu-btn.inl{display:none}.row .mnu-btn.cell{display:inline-flex;grid-area:m;align-self:end;justify-self:start;margin:6px 0 0 10px}
+  .row:not(.head){grid-template-areas:"t p n a a a" "t p s s s s" "t b m c k r"}}
+.mv-card{max-width:900px;width:calc(100% - 24px);max-height:calc(100vh - 40px);overflow:auto;display:flex;flex-direction:column;gap:12px}
+.mv-head{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0}
+.mv-img{display:block;width:100%;height:auto;border-radius:10px}
+.mv-pdf{width:100%;height:70vh;border:0;border-radius:10px;background:#fff}
+.mv-card a.btn{text-decoration:none;color:inherit;justify-content:center}
 </style>
 </head>
 <body>
@@ -1700,7 +1719,8 @@ const IC_PERSON=`<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="tr
 function renderBook(){
   const day=S.bookings.filter(b=>b.date===ui.bookDate).sort((a,b)=>a.time.localeCompare(b.time));
   const act=day.filter(b=>ACTIVE.includes(b.status)||b.status==="done");
-  const stats=[[t("sBookings"),act.length],[t("sGuests"),act.reduce((s,b)=>s+b.party,0)],...(S.settings.autoConfirm?[]:[[t("sPending"),day.filter(b=>b.status==="pending").length]])];
+  const pax=l=>l.reduce((s,b)=>s+b.party,0);
+  const stats=[[t("sBookings"),act.length],[t("sGuests"),pax(act)],[PL({de:"Bis 17 Uhr",en:"Before 5 pm",vi:"Trước 17h"}),pax(act.filter(b=>b.time<"17:00"))],[PL({de:"Ab 17 Uhr",en:"From 5 pm",vi:"Từ 17h"}),pax(act.filter(b=>b.time>="17:00"))],...(S.settings.autoConfirm?[]:[[t("sPending"),day.filter(b=>b.status==="pending").length]])];
   const fl=["all",...(S.settings.autoConfirm?[]:["pending"]),...(S.bookings.some(b=>b.date===ui.bookDate&&b.status==="rejected")?["rejected"]:[]),"confirmed","seated","noshow",...(isOwner()?["cancelled"]:[])];
   if(!fl.includes(ui.filter))ui.filter="all";
   const shown=ui.filter==="all"?day.filter(b=>b.status!=="cancelled"):day.filter(b=>b.status===ui.filter);
@@ -1710,9 +1730,10 @@ function renderBook(){
     const srcEl=b.source==="online"?`<button class="srcic online" data-act="who" data-id="${b.id}" title="${esc(t("srcOnline")+(b.channel?" · "+chName(b.channel):""))}" aria-label="${esc(t("srcOnline")+(b.channel?" · "+chName(b.channel):""))}">${IC_GLOBE}${b.channel?`<i class="chb ch-${b.channel}">${chName(b.channel).slice(0,1)}</i>`:""}</button>`:`<button class="srcic staff" data-act="who" data-id="${b.id}" title="${esc(t("whoTook"))}" aria-label="${esc(t("whoTook"))}">${IC_PERSON}</button>`;
     return `<div class="row st-row-${b.status} ${b.isNew?"is-new":""} ${b.status==="seated"||b.status==="noshow"?"is-done":""}" data-act="b-open" data-id="${b.id}">
       <span class="time">${b.time}</span>
-      <span class="who"><b><span class="nm">${esc(b.name)}</span>${b.phone&&b.phone.replace(/[^0-9+]/g,"").length>=5?`<button type="button" class="calledbtn${b.called?" on":""}" data-act="called" data-id="${b.id}" aria-pressed="${!!b.called}" title="${esc(({de:b.called?"Gast erreicht":"Noch nicht erreicht",en:b.called?"Guest reached":"Not reached yet",vi:b.called?"Đã gọi được":"Chưa gọi được"})[ui.lang])}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">${b.called?`<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`:`<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>`}</svg></button><a class="callbtn" href="tel:${esc(b.phone.replace(/[^0-9+]/g,""))}" data-call="1" title="${esc(b.phone)}" aria-label="${esc(b.phone)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" fill="currentColor"/></svg></a>`:""}${b.isNew?`<span class="newtag">${t("new")}</span>`:""}</b><small>${esc(sub)}</small></span>
+      <span class="who"><b><span class="nm">${esc(b.name)}</span>${(b.menu||[]).length?`<button type="button" class="mnu-btn inl" data-act="mnu-view" data-id="${b.id}" title="${esc(PL({de:"Menü ansehen",en:"View menu",vi:"Xem thực đơn"}))}">📷 ${esc(PL({de:"Menü",en:"Menu",vi:"Thực đơn"}))}${b.menu.length>1?" ("+b.menu.length+")":""}</button>`:""}${b.phone&&b.phone.replace(/[^0-9+]/g,"").length>=5?`<button type="button" class="calledbtn${b.called?" on":""}" data-act="called" data-id="${b.id}" aria-pressed="${!!b.called}" title="${esc(({de:b.called?"Gast erreicht":"Noch nicht erreicht",en:b.called?"Guest reached":"Not reached yet",vi:b.called?"Đã gọi được":"Chưa gọi được"})[ui.lang])}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">${b.called?`<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`:`<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>`}</svg></button><a class="callbtn" href="tel:${esc(b.phone.replace(/[^0-9+]/g,""))}" data-call="1" title="${esc(b.phone)}" aria-label="${esc(b.phone)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z" fill="currentColor"/></svg></a>`:""}${b.isNew?`<span class="newtag">${t("new")}</span>`:""}</b><small>${esc(sub)}</small></span>
       <span class="pax">${b.party}<span class="mob"> P.</span></span>
       ${["cancelled","rejected"].includes(b.status)?`<span class="tbx off"></span>`:`<button type="button" class="tbx${b.tables.length?"":" empty"}" data-act="tp-open" data-id="${b.id}" title="${esc(PL({de:"Tisch wählen",en:"Choose table",vi:"Chọn bàn"}))}" aria-label="${esc(PL({de:"Tisch wählen",en:"Choose table",vi:"Chọn bàn"}))}">${IC_TABLE}${b.tables.length?`<span class="tl">${tName(b.tables).split(", ").map(r=>`<span>${r.replace(/→/g,"-").split(" + ").map(esc).join(`<i class="pl"> + </i>`)}</span>`).join("")}</span>`:""}</button>`}
+      ${(b.menu||[]).length?`<button type="button" class="mnu-btn cell" data-act="mnu-view" data-id="${b.id}" title="${esc(PL({de:"Menü ansehen",en:"View menu",vi:"Xem thực đơn"}))}">📷 ${esc(PL({de:"Menü",en:"Menu",vi:"Thực đơn"}))}${b.menu.length>1?" ("+b.menu.length+")":""}</button>`:""}
       <span class="src">${srcEl}</span>
       <span class="acts">${statusControl(b.id,b.status,"st-"+b.id,`data-status-id="${b.id}"`)}</span>
     </div>`};
@@ -2013,14 +2034,50 @@ const renderModal=guard(function(){
       ${M.showPlan?`<p class="muted" style="margin:8px 0 6px;font-size:13px">${t("pickInModal")}</p>
       <div class="plan-mini" data-scroll="mini">${planSvg("pick",{selected:M.tables,busy})}</div>`:""}</div>
     ${peakBox()}
+    ${M.id?menuBox():""}
     ${M.id?logHtml(M.id):""}
     ${M.err?`<p class="err" style="margin:0">${esc(M.err)}</p>`:""}
     <div class="actions" style="margin-top:4px">${M.id&&isOwner()?(M.delAsk?`<button class="btn danger" data-act="m-bdel-yes">${({de:"Wirklich löschen?",en:"Really delete?",vi:"Chắc chắn xoá?"})[ui.lang]}</button>`:`<button class="btn danger" data-act="m-bdel">${({de:"Löschen",en:"Delete",vi:"Xoá đơn"})[ui.lang]}</button>`):""}<span style="flex:1"></span><button class="btn" data-act="m-close">${t("cancel")}</button><button class="btn primary" data-act="m-save">${t("save")}</button></div>
   </div></div>`;
 });
+/* Owner 2026-12-02: open the menu straight from the booking row, inside the page */
+let MV=null;
+async function menuView(id){const b=S.bookings.find(x=>x.id===id);if(!b||!(b.menu||[]).length)return;MV={id,name:b.name,files:b.menu.slice()};renderMV();
+  await Promise.all(MV.files.filter(p=>!MURL[p]).map(p=>sb.storage.from(MENU_B).createSignedUrl(p,3600).then(({data})=>{MURL[p]=(data&&data.signedUrl)||""})));
+  if(MV&&MV.id===id)renderMV()}
+function renderMV(){let r=document.getElementById("mv-root");if(!r){r=document.createElement("div");r.id="mv-root";document.body.appendChild(r)}
+  if(!MV){r.innerHTML="";return}
+  r.innerHTML=`<div class="overlay mv-ov" data-act="mv-close-bg"><div class="card modal mv-card" role="dialog" aria-modal="true"><div class="mv-head"><b>📷 ${esc(PL({de:"Menü",en:"Menu",vi:"Thực đơn"}))} · ${esc(MV.name)}</b><button type="button" class="btn" data-act="mv-close" aria-label="${esc(PL({de:"Schließen",en:"Close",vi:"Đóng"}))}">✕</button></div>
+  ${MV.files.map(p=>{const u=MURL[p];if(!u)return `<p class="muted">…</p>`;return /\.pdf$/i.test(p)?`<iframe class="mv-pdf" src="${esc(u)}" title="PDF"></iframe><a class="btn" href="${esc(u)}" target="_blank" rel="noopener">${esc(PL({de:"PDF in neuem Fenster öffnen",en:"Open PDF in new window",vi:"Mở PDF ở cửa sổ mới"}))}</a>`:`<img class="mv-img" src="${esc(u)}" alt="">`}).join("")}</div></div>`}
+/* Owner 2026-12-02: on an existing booking with unchanged date and time, staff may change the party size freely (peak limit not enforced) */
+/* Owner 2026-12-02: photos of the menu the guests chose, per booking; only the owner uploads/deletes, staff only view (private bucket nh-bk-menus: <rid>/<booking>/<file>) */
+const MENU_B="nh-bk-menus",MURL={};
+function menuBox(){const fs=M.menu||[];
+  fs.filter(p=>!(p in MURL)).forEach(p=>{MURL[p]="";sb.storage.from(MENU_B).createSignedUrl(p,3600).then(({data})=>{MURL[p]=(data&&data.signedUrl)||"";if(M&&M.id)renderModal()})});
+  return `<div class="f full mnu-box"><span>${PL({de:"Menü dieser Reservierung",en:"Menu for this booking",vi:"Thực đơn của bàn này"})}</span>
+  <div class="mnu-grid">${fs.map(p=>{const u=MURL[p],pdf=/\.pdf$/i.test(p);return `<div class="mnu-it"><a href="${u?esc(u):"#"}" target="_blank" rel="noopener">${pdf||!u?`<span class="mnu-doc">${pdf?"PDF":"…"}</span>`:`<img src="${esc(u)}" alt="">`}</a>${isOwner()?`<button type="button" class="mnu-x${M.mnuDel===p?" ask":""}" data-act="mnu-del" data-v="${esc(p)}" aria-label="${esc(PL({de:"Löschen",en:"Delete",vi:"Xoá"}))}">${M.mnuDel===p?esc(PL({de:"Löschen?",en:"Delete?",vi:"Xoá?"})):"×"}</button>`:""}</div>`}).join("")}
+  ${isOwner()?`<label class="mnu-add drop" id="mnu-drop">${M.menuBusy?"…":"+ "+esc(PL({de:"Foto hochladen",en:"Upload photo",vi:"Tải ảnh lên"}))}<input type="file" id="mnu-file" accept="image/*,application/pdf" multiple hidden></label>`:""}</div>
+  ${isOwner()?`<small class="muted drop-hint">${PL({de:"oder Foto hierher ziehen",en:"or drag a photo here",vi:"hoặc kéo thả ảnh vào đây"})}</small>`:fs.length?"":`<small class="muted">${PL({de:"Noch kein Menü hochgeladen.",en:"No menu uploaded yet.",vi:"Chưa có ảnh thực đơn."})}</small>`}</div>`}
+async function menuSet(id,list){const {data,error}=await sb.rpc("nh_bk_set_menu",{p_id:id,p_files:list});if(error){toast(t("saveErr"));return false}
+  const b=S.bookings.find(x=>x.id===id);if(b)b.menu=data||[];if(M&&M.id===id)M.menu=data||[];render();return true}
+async function menuUpload(files){if(!M||!M.id||!isOwner())return;readModal();
+  const all=[...(files||[])],ok=all.filter(f=>f.type.startsWith("image/")||f.type==="application/pdf");
+  if(!ok.length){if(all.length)toast(PL({de:"Nur Fotos oder PDF",en:"Photos or PDF only",vi:"Chỉ nhận ảnh hoặc PDF"}));return}
+  const id=M.id,add=[];M.menuBusy=true;renderModal();
+  for(const f of ok){const ext=((f.name.split(".").pop()||"jpg").toLowerCase().replace(/[^a-z0-9]/g,""))||"jpg";
+    const p=RID+"/"+id+"/"+Date.now()+"-"+Math.random().toString(36).slice(2,8)+"."+ext;
+    const {error}=await sb.storage.from(MENU_B).upload(p,f,{contentType:f.type});if(error){toast(t("saveErr"));continue}add.push(p)}
+  const b=S.bookings.find(x=>x.id===id);if(add.length)await menuSet(id,[...((b&&b.menu)||[]),...add]);
+  if(M&&M.id===id){M.menuBusy=false;renderModal()}}
+document.addEventListener("change",e=>{if(e.target.id==="mnu-file"){menuUpload(e.target.files);e.target.value=""}});
+document.addEventListener("dragover",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&M&&M.id&&isOwner()){e.preventDefault();d.classList.add("over")}});
+document.addEventListener("dragleave",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&!d.contains(e.relatedTarget))d.classList.remove("over")});
+document.addEventListener("drop",e=>{const d=e.target.closest&&e.target.closest(".mnu-box");if(d&&M&&M.id&&isOwner()){e.preventDefault();d.classList.remove("over");menuUpload(e.dataTransfer.files)}});
+function sameSlot(){if(!M||!M.id)return false;const o=S.bookings.find(x=>x.id===M.id);return !!o&&o.date===M.date&&o.time===M.time}
 function peakBox(){
   if(!PAX.includes(M.status))return "";
   const pc=peakCheck(M.date,M.time,M.party,M.id);if(!pc)return "";
+  if(!pc.ok&&sameSlot())return `<div class="note-box">${esc(t("peakInfo",toHM(pc.a),toHM(pc.b),pc.used,pc.rule.max))}</div>`;
   const info=esc(t("peakInfo",toHM(pc.a),toHM(pc.b),pc.used,pc.rule.max));
   if(pc.ok)return `<div class="note-box">${info}</div>`;
   return `<div class="note-box warnbox"><b>${info}</b><br>${esc(t("peakOver",M.party-pc.left))}
@@ -2067,7 +2124,7 @@ const fromTable=r=>({id:r.id,n:r.label,area:r.area_id,x:+r.x,y:+r.y,w:+r.w,h:+r.
 const toTable=x=>({id:x.id,label:x.n,area_id:x.area,x:x.x,y:x.y,w:x.w,h:x.h,rot:x.rot||0});
 const fromBooking=r=>({id:r.id,code:r.code,date:r.day,time:r.slot.slice(0,5),party:r.party,name:r.name,phone:r.phone||"",email:r.email||"",
   note:r.note||"",status:r.status,tables:(r.booking_tables||[]).map(x=>x.table_id),source:r.source,channel:r.channel||null,created:Date.parse(r.created_at),
-  createdBy:r.created_by,createdByName:r.created_by_name||"",autoArrived:r.auto_arrived,called:!!r.called,isNew:false});
+  createdBy:r.created_by,createdByName:r.created_by_name||"",autoArrived:r.auto_arrived,called:!!r.called,menu:r.menu_files||[],isNew:false});
 
 async function loadSettings(){const {data,error}=STAFF_MODE&&(await sb.auth.getSession()).data.session?await sb.from("nh_bk_settings").select("*").eq("restaurant_id",RID).maybeSingle():await sb.rpc("nh_bk_public_settings",{p_slug:SLUG});if(!error&&data)S.settings=fromSettings(data)}
 async function loadStaffData(){
@@ -2370,6 +2427,7 @@ document.addEventListener("click",e=>{
   if(!el)return;
   const a=el.dataset.act,v=el.dataset.v,g=ui.g;
   if(a==="m-close-bg"&&e.target!==el)return;
+  if(a==="mv-close-bg"&&e.target!==el)return;
   switch(a){
     case "view":ui.view=v;saveUi();break;
     case "lang":ui.lang=v;saveUi();break;
@@ -2451,6 +2509,9 @@ document.addEventListener("click",e=>{
     case "me-d":readModal();M.date=v;M.cal=null;renderModal();return;
     case "me-t":readModal();M.time=v;M.cal=null;renderModal();return;
     case "me-p":readModal();M.party=+v;renderModal();return;
+    case "mnu-view":menuView(el.dataset.id);return;
+    case "mv-close":case "mv-close-bg":MV=null;renderMV();return;
+    case "mnu-del":{if(!M||!M.id||!isOwner())return;readModal();if(M.mnuDel!==v){M.mnuDel=v;renderModal();return}M.mnuDel=null;const id=M.id;menuSet(id,(M.menu||[]).filter(x=>x!==v)).then(okd=>{if(okd)sb.storage.from(MENU_B).remove([v]);renderModal()});return}
     case "me-plan":readModal();M.showPlan=!M.showPlan;renderModal();return;
     case "tp-clear":if(M)M.tables=[];renderModal();return;
     case "tp-save":{const b=M&&S.bookings.find(x=>x.id===M.id);if(b){b.tables=M.tables.slice();save();toast(PL({de:"Tisch gespeichert",en:"Table saved",vi:"Đã lưu bàn"}))}M=null;renderModal();break}
@@ -2461,10 +2522,10 @@ document.addEventListener("click",e=>{
     case "m-save":{readModal();
       if(!M.name.trim()){M.err=t("required");renderModal();return}
       {const pc=PAX.includes(M.status)?peakCheck(M.date,M.time,M.party,M.id):null;
-       if(pc&&!pc.ok&&!(isOwner()&&M.override)){M.err=isOwner()?t("overrideNeeded"):t("ownerOverrideOnly");renderModal();return}}
+       if(pc&&!pc.ok&&!(isOwner()&&M.override)&&!sameSlot()){M.err=isOwner()?t("overrideNeeded"):t("ownerOverrideOnly");renderModal();return}}
       if(["cancelled","noshow"].includes(M.status))M.tables=M.status==="cancelled"?[]:M.tables;
       const k=gNoteKey(M);if(M.gnote.trim())S.guestNotes[k]=M.gnote.trim();else delete S.guestNotes[k];
-      const clean=Object.assign({},M);delete clean.gnote;delete clean.err;delete clean.override;delete clean.cal;delete clean.calM;delete clean.showPlan;
+      const clean=Object.assign({},M);delete clean.gnote;delete clean.err;delete clean.override;delete clean.menuBusy;delete clean.mnuDel;delete clean.cal;delete clean.calM;delete clean.showPlan;
       if(M.id){const i=S.bookings.findIndex(x=>x.id===M.id);S.bookings[i]=Object.assign(S.bookings[i],clean)}
       else{clean.id=uid();clean.created=Date.now();clean.isNew=false;if(clean.source!=="online")clean.createdBy=ui.user;S.bookings.push(clean);ui.bookDate=clean.date}
       save();M=null;renderModal();toast(t("bookedToast"));break}

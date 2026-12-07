@@ -24,6 +24,7 @@ import Settings from './pages/Settings'
 import RestaurantSettings from './pages/RestaurantSettings'
 import Staff from './pages/Staff'
 import HrHub from './pages/HrHub'
+import WageReceipts from './pages/WageReceipts'
 import Viva from './pages/Viva'
 import Bank, { BankCallback } from './pages/Bank'
 import EmployeePage from './pages/Employee'
@@ -38,7 +39,10 @@ import RcRecipeView from './congthuc/pages/RecipeView'
 import RcRecipeEditor from './congthuc/pages/RecipeEditor'
 import RcIngredients from './congthuc/pages/Ingredients'
 import RcConcepts from './congthuc/pages/Concepts'
+import RcUsage from './congthuc/pages/Usage'
 import Assistant from './components/Assistant'
+import SignRemote from './pages/SignRemote'
+import { JobBar } from './components/JobBar'
 // Trinkgeld nur bei Bedarf laden (PDF-Bibliothek nicht im Startpaket)
 const TgApp = lazy(() => import('./trinkgeld/TgApp'))
 
@@ -121,6 +125,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="/r/:rid/bwa" element={<RestLayout><Bwa /></RestLayout>} />
           <Route path="/r/:rid/plan" element={<RestLayout><Plan /></RestLayout>} />
           <Route path="/r/:rid/hr" element={<RestLayout><HrHub /></RestLayout>} />
+          <Route path="/r/:rid/hr/quittung" element={<RestLayout><WageReceipts /></RestLayout>} />
           <Route path="/r/:rid/hr/list" element={<RestLayout><Staff /></RestLayout>} />
           <Route path="/r/:rid/hr/:eid" element={<RestLayout><EmployeePage /></RestLayout>} />
           <Route path="/r/:rid/inv" element={<RestLayout><Invoices key="i" /></RestLayout>} />
@@ -135,6 +140,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="/r/:rid/bk/*" element={<RestLayout><BkApp /></RestLayout>} />
           <Route path="/r/:rid/rc" element={<RestLayout><RcRecipes /></RestLayout>} />
           <Route path="/r/:rid/rc/concepts" element={<RestLayout><RcConcepts /></RestLayout>} />
+          <Route path="/r/:rid/rc/usage" element={<RestLayout><RcUsage /></RestLayout>} />
           <Route path="/r/:rid/rc/ing" element={<RestLayout><RcIngredients /></RestLayout>} />
           <Route path="/r/:rid/rc/new" element={<RestLayout><RcRecipeEditor key="new" /></RestLayout>} />
           <Route path="/r/:rid/rc/:id" element={<RestLayout><RcRecipeView /></RestLayout>} />
@@ -147,6 +153,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="*" element={<Navigate to={start} replace />} />
         </Routes>
         <HomeNav start={start} />
+        <JobBar />
         <Assistant />
       </HashRouter>
     </AppCtx.Provider>
@@ -168,6 +175,15 @@ export default function App() {
     const { data } = supabase.auth.onAuthStateChange((e, s) => { if (e === 'PASSWORD_RECOVERY') setRecovery(true); setSession(s) })
     return () => data.subscription.unsubscribe()
   }, [])
+
+  // Link ký từ xa của nhân viên: mở không cần đăng nhập
+  const signTok = location.hash.match(/^#\/ky\/([0-9a-f-]{36})/i)?.[1]
+  if (signTok) return (
+    <LangCtx.Provider value={{ lang, setLang }}>
+      <SignRemote token={signTok} />
+      <Toaster />
+    </LangCtx.Provider>
+  )
 
   return (
     <LangCtx.Provider value={{ lang, setLang }}>

@@ -11,7 +11,7 @@ export type DocKind = 'passport' | 'residence' | 'work_permit' | 'id_card' | 'co
 export interface Employee {
   id?: string; restaurant_id?: string
   last_name: string; first_name: string; address: string | null; birth_date: string | null; birth_place: string | null; nationality: string | null
-  phone: string | null; email: string | null; photo: string | null
+  phone: string | null; email: string | null; photo: string | null; signature?: string | null; signature_at?: string | null; sign_token?: string | null; sign_token_at?: string | null
   residence_permit: string | null; residence_permit_until: string | null; work_permitted: boolean | null
   company: string | null; entry_date: string | null; exit_date: string | null; exit_reason: string | null
   job_title: string | null; position: Position | null; employment_type: EmpType | null
@@ -130,7 +130,16 @@ export async function uploadHrFile(rid: string, eid: string, f: Blob, name: stri
   if (error) throw error
   return path
 }
+/** Chữ ký ký qua link từ xa được lưu thẳng dạng data URL, không phải file trong bucket */
+export const isDataUrl = (p: string | null | undefined) => !!p && p.startsWith('data:')
+/** Chỉ các đường dẫn file thật trong bucket (bỏ chữ ký dạng data URL) */
+export const storagePaths = (ps: (string | null | undefined)[]) => ps.filter((p): p is string => !!p && !isDataUrl(p))
+/** Link ký từ xa của nhân viên (mở không cần đăng nhập) */
+export const signLink = (token: string) => `${location.origin}${location.pathname}#/ky/${token}`
+export const SIGN_LINK_DAYS = 30
+
 export async function hrSignedUrl(path: string) {
+  if (isDataUrl(path)) return path
   const { data } = await supabase.storage.from(HR_BUCKET).createSignedUrl(path, 3600)
   return data?.signedUrl || ''
 }

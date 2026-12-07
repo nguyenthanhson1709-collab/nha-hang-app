@@ -69,7 +69,7 @@ function NewSheet({ open, onClose, onCreated }: { open: boolean; onClose: () => 
     setPre(null)
     prefill(rid, period, r.card_source || null).then((x) => {
       setPre(x)
-      setF((o) => ({ ...o, betriebsstaette: settings.betriebsstaette || r.name, period_from: `${period}-01`, period_to: lastDay(period), stichtag: lastDay(period),
+      setF((o) => ({ ...o, betriebsstaette: settings.betriebsstaette || r.name, period_from: `${period}-01`, period_to: lastDay(period), stichtag: lastDay(period), created_on: lastDay(period) < todayIso() ? lastDay(period) : todayIso(),
         terminal: (x.terminal ?? 0) / 100, z: x.z.card / 100, z_from: x.z.from || '', z_to: x.z.to || '', carry: x.carryIn / 100, pos: false }))
     }).catch((e) => toast(tgErr(e)))
   }, [open, period, rid]) // eslint-disable-line
@@ -176,6 +176,17 @@ export function AbrechnungDetail() {
   }
   useEffect(() => { load(); userNames().then(setNames) }, [id]) // eslint-disable-line
 
+  // Bản nháp: so với số mới nhất trong Kassenbuch (Viva / Z-Bon có thể được nhập sau khi tạo bản nháp)
+  const [kb, setKb] = useState<{ terminal: number; z: number; tip: number; from: string | null; to: string | null } | null>(null)
+  const draftPeriod = s?.status === 'entwurf' ? s.period : null
+  useEffect(() => {
+    setKb(null)
+    if (!draftPeriod || r.card_source !== 'viva') return
+    prefill(rid, draftPeriod, r.card_source).then((x) => {
+      if (x.terminal != null && x.vivaTip != null) setKb({ terminal: x.terminal, z: x.z.card, tip: x.vivaTip, from: x.z.from, to: x.z.to })
+    }).catch(() => {})
+  }, [draftPeriod, rid, r.card_source]) // eslint-disable-line
+
   const calc = useMemo(() => (s ? recompute(s, lines) : null), [s, lines])
   if (!s || !calc) return <Spinner />
   const final = isFinal(s.status)
@@ -271,6 +282,7 @@ export function AbrechnungDetail() {
       <div className="card">
         <h3 style={{ marginTop: 0 }}>{tr('Kopfdaten')}</h3>
         <div className="grid2">
+          <label className="f"><span>{tr('Beleg-Nr.')}</span><input disabled={!edit} value={s.beleg_no} onChange={(x) => set({ beleg_no: x.target.value })} /></label>
           <label className="f"><span>{tr('Betriebsstätte')}</span><input disabled={!edit} value={s.betriebsstaette} onChange={(x) => set({ betriebsstaette: x.target.value })} /></label>
           <label className="f"><span>{tr('Erstellungsdatum')}</span><input type="date" disabled={!edit} value={s.created_on} onChange={(x) => set({ created_on: x.target.value })} /></label>
           <label className="f"><span>{tr('Zeitraum von')}</span><input type="date" disabled={!edit} value={s.period_from} onChange={(x) => set({ period_from: x.target.value })} /></label>
@@ -278,6 +290,15 @@ export function AbrechnungDetail() {
           <label className="f"><span>{tr('Abrechnungsstichtag')}</span><input type="date" disabled={!edit} value={s.stichtag} onChange={(x) => set({ stichtag: x.target.value })} /></label>
         </div>
       </div>
+
+      {edit && kb && (kb.terminal !== s.terminal_cents || kb.z !== s.z_cents) && (
+        <div className="alert warn row between wrap" style={{ gap: 8 }}>
+          <span>{vd(`Kassenbuch tháng này: „Trinkgeld von Viva Wallet“ = ${fmtEur(kb.tip)} (Viva ${fmtEur(kb.terminal)} − thẻ theo Z-Bon ${fmtEur(kb.z)}). Bản nháp đang tính ${fmtEur(e.differenz)}.`,
+            `Kassenbuch: „Trinkgeld von Viva Wallet“ = ${fmtEur(kb.tip)} (Viva ${fmtEur(kb.terminal)} − Kreditzahlung lt. Z-Bon ${fmtEur(kb.z)}). Der Entwurf rechnet mit ${fmtEur(e.differenz)}.`)}</span>
+          <button className="primary" disabled={!!busy} onClick={() => run('save', async () => { await saveSettlement({ ...s, terminal_cents: kb.terminal, z_cents: kb.z, z_from: kb.from ?? s.z_from, z_to: kb.to ?? s.z_to }, lines, before); toast(tr('Gespeichert')) })}>
+            {vd('Lấy số từ Kassenbuch', 'Werte aus Kassenbuch übernehmen')}</button>
+        </div>
+      )}
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>{tr('1. Ermittlung des Trinkgeldes')}</h3>

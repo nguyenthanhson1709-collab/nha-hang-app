@@ -81,3 +81,26 @@ export function accountFor(cat: Category | undefined, rate: number, name?: strin
   if (rate === 19) return '3400'
   return '3200'
 }
+
+/** Dòng hàng chưa có nhóm nhưng tên đã có trong nhóm đã nhớ: tự gán và lưu luôn.
+ *  Chỉ người quản lý sửa được; chứng từ thuộc tháng đã khoá sổ thì bỏ qua. Sửa thẳng trên danh sách đưa vào, trả về số dòng đã gán. */
+export async function fillFromMemory(docs: { kind?: string; nh_document_lines?: { id?: string; name: string; category_id: string | null }[] | null }[]): Promise<number> {
+  const todo = docs.filter((d) => d.kind === 'purchase' && (d.nh_document_lines || []).some((l) => !l.category_id && l.name?.trim()))
+  if (!todo.length) return 0
+  const mem = await loadMemory()
+  let n = 0
+  for (const d of todo) {
+    const byCat = new Map<string, { id?: string; category_id: string | null }[]>()
+    for (const l of d.nh_document_lines || []) {
+      const c = l.id && !l.category_id && mem.get(normName(l.name || ''))
+      if (c) byCat.set(c, [...(byCat.get(c) || []), l])
+    }
+    for (const [cid, ls] of byCat) {
+      const { data, error } = await supabase.from('nh_document_lines').update({ category_id: cid }).in('id', ls.map((l) => l.id!)).select('id')
+      if (error) continue
+      const ok = new Set((data || []).map((x) => x.id as string))
+      for (const l of ls) if (ok.has(l.id!)) { l.category_id = cid; n++ }
+    }
+  }
+  return n
+}

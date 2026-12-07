@@ -17,6 +17,7 @@ const nNum = { anyOf: [{ type: "number" }, { type: "null" }] };
 const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 
 const INVOICE = obj({
+  doc_type: { type: "string", enum: ["invoice", "bank_statement", "other"], description: "invoice = Rechnung/Kassenbon/Gutschrift; bank_statement = Kontoauszug, Umsatzliste oder Saldenübersicht einer Bank (z.B. Berliner Volksbank 'Umsätze', IBAN/BIC, Endsaldo, viele Buchungen verschiedener Empfänger); other = sonstiges ohne Rechnungscharakter (Lieferschein ohne Preise, Mahnung, Brief, Vertrag)" },
   doc_date: { ...nStr, description: "Rechnungs-/Belegdatum YYYY-MM-DD" },
   date_uncertain: { type: "boolean", description: "true, wenn das Datum handschriftlich, unleserlich oder mehrdeutig ist" },
   is_credit: { type: "boolean", description: "true bei Gutschrift / Rückvergütung / Erstattung / Rechnungskorrektur zugunsten des Restaurants (Lieferant zahlt Geld zurück)" },
@@ -35,12 +36,15 @@ const ZBON = obj({
   z_no: nStr,
   net7: num, tax7: num, gross7: num, net19: num, tax19: num, gross19: num,
   gross0: { ...num, description: "Umsatz mit 0% (z.B. Trinkgeld als 'Umsatz 0%', Gutscheine)" },
-  total: { ...num, description: "Gesamtumsatz brutto" },
+  total: { ...num, description: "Gesamtumsatz brutto: genau der gedruckte Betrag der Zeile Total/Gesamt/Summe, nie selbst berechnen" },
   cash_pos: { ...num, description: "Bar-Zahlungen laut Kasse" },
   card_pos: { ...num, description: "Karten-Zahlungen laut Kasse (alle Kartenarten zusammen, ohne Überweisung)" },
   transfer_pos: { ...num, description: "Zahlungen per Überweisung / auf Rechnung laut Kasse, 0 wenn nicht vorhanden" },
   tip: { ...num, description: "Trinkgeld gesamt, 0 wenn nicht vorhanden" },
   storno: num, storno_count: { type: "integer" },
+  report_type: { type: "string", enum: ["day", "period"], description: "day = Tagesabschluss eines Geschäftstags; period = Bericht über mehrere Tage (Monatsbericht, Z-Monat, Periodenbericht, Zeitraum von-bis)" },
+  period_from: { ...nStr, description: "Nur bei period: erster Tag des Zeitraums YYYY-MM-DD, sonst null" },
+  period_to: { ...nStr, description: "Nur bei period: letzter Tag des Zeitraums YYYY-MM-DD, sonst null" },
 });
 
 const SEGMENT = obj({
@@ -49,6 +53,7 @@ const SEGMENT = obj({
     end_page: { type: "integer", description: "letzte Seite (inklusive)" },
     supplier: nStr,
     invoice_no: nStr,
+    skip: { type: "boolean", description: "true, wenn dieser Abschnitt KEIN Beleg ist: Kontoauszug / Umsatzliste einer Bank (IBAN, Endsaldo, Buchungsliste), Brief, Vertrag. Rechnungen, Kassenbons, Gutschriften und Z-Berichte: false" },
   }) },
 });
 
@@ -94,6 +99,7 @@ const PROMPT_SEG = (n: number) => `Dieses PDF hat ${n} Seiten und enthält einen
 Bestimme, welche Seiten zu welcher Rechnung gehören. WICHTIG: Eine Rechnung kann mehrere Seiten haben ("Seite 2 von 3", "Übertrag", gleiche Rechnungsnummer, Endsumme erst auf der letzten Seite, Folgeseite ohne Kopf). Folgeseiten gehören zur selben Rechnung, nicht jede Seite ist eine eigene Rechnung.
 Leere Seiten, Deckblätter oder AGB-Seiten gehören zur vorherigen Rechnung (oder werden weggelassen, wenn davor keine ist).
 Ist alles nur EIN Beleg (z.B. eine mehrseitige Rechnung oder ein langer Kassenbon in mehreren Fotos), gib genau einen Eintrag 1 bis ${n} zurück.
+Kontoauszüge bzw. Umsatzlisten einer Bank (z.B. "Umsätze", "Endsaldo", IBAN/BIC des Kontoinhabers, Liste vieler Buchungen) sind KEINE Belege: als eigenen Abschnitt mit skip = true zurückgeben (mehrseitige Kontoauszüge als ein Abschnitt).
 Gib die Rechnungen in Reihenfolge zurück, ohne Überschneidungen, Seitenzahlen 1 bis ${n}.`;
 
 const PROMPT_INV = `Du liest einen deutschen Kassenbon bzw. eine Eingangsrechnung eines Restaurants (Fotos/Scans, evtl. mehrere Seiten derselben Rechnung).
@@ -111,7 +117,8 @@ const PROMPT_Z = (map: Record<string, string>) => `Du liest einen Z-Bericht (Tag
 Extrahiere die Tageswerte nach Steuersatz (7%, 19%, 0%), Gesamtumsatz, Zahlungsarten, Trinkgeld und Stornos.
 Zuordnung der Zahlungsarten-Bezeichnungen dieser Kasse: ${JSON.stringify(map)} (cash = bar, card = Karte, transfer = Überweisung). Unbekannte Kartenarten zählen als card; Überweisung / Rechnung / auf Rechnung zählt als transfer_pos (nicht card_pos).
 Trinkgeld: der auf dem Bericht ausgewiesene Trinkgeld-Betrag (wird per Karte bezahlt).
-Prüfe: net + tax = gross je Satz; gross7 + gross19 + gross0 ≈ total. Nicht vorhandene Werte = 0.`;
+Prüfe: net + tax = gross je Satz; gross7 + gross19 + gross0 ≈ total. total immer exakt wie gedruckt übernehmen (Zeile "Total"/"Gesamt"), auch wenn die Prüfung nicht aufgeht; Gutscheinverkauf und eingelöste Gutscheine (0 %) gehören in gross0. Nicht vorhandene Werte = 0.
+Wenn der Bericht mehrere Tage umfasst (z.B. Monatsbericht, Z-Bericht Monat, Periode/Zeitraum von-bis), setze report_type = "period", period_from/period_to auf den Zeitraum und z_date auf den letzten Tag; die Werte sind dann die Summen des Zeitraums.`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });

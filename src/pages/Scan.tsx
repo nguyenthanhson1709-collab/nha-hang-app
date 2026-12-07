@@ -3,28 +3,28 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { dropProps } from '../lib/drop'
 import { supabase, errMsg, type Category, type PayMethod } from '../lib/supabase'
 import { canManage, useApp, useRole } from '../lib/app'
-import { useT } from '../lib/i18n'
-import { todayIso, r2 } from '../lib/format'
+import { useLang, useT } from '../lib/i18n'
+import { monthLabel, todayIso, r2 } from '../lib/format'
 import { BLUR_LIMIT, compressImage, parseEInvoice, parseInvoice, parseZbon, pdfEmbeddedXml, readText, sharpness, unlockPdf, type ParsedInvoice } from '../lib/ocr'
-import { dupKey, findDuplicate, saveChildren, uploadFiles } from '../lib/data'
+import { dupKey, findDuplicate, isKbLocked, saveChildren, uploadFiles } from '../lib/data'
 import { splitScan, type ScanGroup } from '../lib/bulk'
 import { categorizeLines } from '../lib/categorize'
 import { Top, toast, useRestaurant } from '../components/ui'
 import Scanner, { type ScannedPage } from '../components/Scanner'
-import { aiReadInvoice, aiReadZbon, lastAiError } from '../lib/ai'
+import { aiReadInvoice, aiReadZbonFull, lastAiError, saveZReport } from '../lib/ai'
 import { autoProblems } from '../lib/autocheck'
+import { jobEnd, jobItem, jobNote, jobs, jobStart, jobText } from '../lib/jobs'
 
 type Kind = 'purchase' | 'zbon' | 'sales'
 interface Page { blob: Blob; name: string; type: string; preview: string; blurry: boolean; key?: string }
 
-// Hàng đợi ở nền cho lượt lưu của nhân viên (không mất khi chuyển trang trong app)
-const queue = { n: 0, text: '', subs: new Set<() => void>() }
-function bump(d: number) { queue.n += d; if (!queue.n) queue.text = ''; queue.subs.forEach((f) => f()) }
-function say(s: string) { queue.text = s; queue.subs.forEach((f) => f()) }
+// Hàng đợi ở nền (không mất khi chuyển trang trong app); thanh báo chung ở JobBar
+const queue = jobs
+function bump(d: number) { if (d > 0) jobStart(); else jobEnd() }
+const say = jobText
 // Chung cho mọi lượt trong tab: tránh lưu trùng khi gửi lại cùng file lúc lượt trước chưa xong
 const knownKeys = new Set<string>()
 const sentFiles = new Set<string>()
-if (typeof window !== 'undefined') window.addEventListener('beforeunload', (e) => { if (queue.n > 0) { e.preventDefault(); e.returnValue = '' } })
 
 /** Chạy tối đa 3 việc cùng lúc (AI đọc mỗi hoá đơn mất vài giây) */
 async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 5) {
@@ -36,8 +36,8 @@ async function eachParallel<T>(items: T[], fn: (x: T) => Promise<void>, n = 5) {
  *  Nhân viên: luôn Chờ kiểm tra, không gán Bar/Thẻ (người phụ trách/chủ quyết định). */
 async function saveInvoice(rid: string, g: ScanGroup, o: {
   kind?: 'purchase' | 'sales'; manage: boolean; pay: PayMethod | null; categories: Category[]; known?: Set<string>
-  onDup?: (pi: ParsedInvoice, date: string, gross: number) => boolean; onUpload?: () => void
-}): Promise<{ id: string; auto: boolean; supplier: string | null; gross: number } | null> {
+  onDup?: (pi: ParsedInvoice, date: string, gross: number) => boolean; onUpload?: () => void; onBank?: () => void
+}): Promise<{ id: string; auto: boolean; held: string | null; supplier: string | null; gross: number } | null> {
   const kind = o.kind || 'purchase'
   const files0 = g.blobs.map((blob, i) => ({ blob, type: g.types[i] }))
   const hasXml = g.types.some((x) => x.includes('xml'))
@@ -51,6 +51,8 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
     try { text += (await readText(p.blob, p.type)) + '\n' } catch { /* đọc lỗi: nhập tay */ }
   }
   o.onUpload?.()
+  // Kontoauszug ngân hàng: không phải hoá đơn, không lưu (người dùng yêu cầu 05.12.2026)
+  if (aiInv?.doc_type === 'bank_statement') { o.onBank?.(); return null }
   const pi = parsedE || aiInv || parseInvoice(text)
   const date = pi.doc_date || todayIso()
   const gross = r2(pi.gross || pi.taxes.reduce((s, x) => s + x.gross, 0))
@@ -63,7 +65,9 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
   const files = await uploadFiles(rid, date, g.blobs, g.names)
   const payment = o.manage ? o.pay || pi.payment : null
   // Chủ/quản lý tải lên, AI (hoặc e-Rechnung) đọc đủ và khớp, không trùng -> duyệt luôn
-  const auto = o.manage && kind === 'purchase' && !dup && !!(parsedE || aiInv) && autoProblems({ ...pi, gross }, payment).length === 0
+  // Trả tiền mặt vào tháng Kassenbuch đã khoá: không duyệt, để Chờ kiểm tra và báo mở khoá
+  const held = payment === 'cash' && await isKbLocked(rid, date.slice(0, 7)) ? date.slice(0, 7) : null
+  const auto = !held && o.manage && kind === 'purchase' && !dup && !!(parsedE || aiInv) && autoProblems({ ...pi, gross }, payment).length === 0
   const { data: doc, error } = await supabase.from('nh_documents').insert({
     restaurant_id: rid, kind, ...(kind === 'purchase' && pi.is_credit ? { is_credit: true, ref_invoice_no: pi.ref_invoice_no || null } : {}), status: auto ? 'reviewed' : 'uploaded', doc_date: date, period: date.slice(0, 7),
     supplier: pi.supplier, invoice_no: pi.invoice_no, seller_tax_id: pi.seller_tax_id, gross, files, ocr_text: text.slice(0, 50000),
@@ -80,13 +84,14 @@ async function saveInvoice(rid: string, g: ScanGroup, o: {
     pi.taxes,
     pi.lines.map((l, i) => ({ pos: i, name: l.name, qty: l.qty, unit: l.unit || null, unit_price: l.unit_price, total: l.total, rate: l.rate, category_id: cids[i] })),
     false)
-  return { id: doc.id, auto, supplier: pi.supplier, gross }
+  return { id: doc.id, auto, held, supplier: pi.supplier, gross }
 }
 
 export default function Scan() {
   const { rid } = useParams()
   const [sp] = useSearchParams()
   const t = useT()
+  const { lang } = useLang()
   const nav = useNavigate()
   const r = useRestaurant(rid)
   const role = useRole(rid)
@@ -150,13 +155,19 @@ export default function Scan() {
       try {
         const groups = await splitScan(rr, ps)
         const known = knownKeys
-        let ok = 0, dup = 0, err = ''
+        let ok = 0, dup = 0, err = '', bank = 0
         await eachParallel(groups, async (g) => {
-          try { if (await saveInvoice(rr, g, { manage: false, pay: null, categories, known })) ok++; else dup++ }
-          catch (e) { err = errMsg(e) }
+          let b = false
+          const lb = g.pages || ps.map((p) => p.name).slice(0, 3).join(', ')
+          try {
+            const res = await saveInvoice(rr, g, { manage: false, pay: null, categories, known, onBank: () => { b = true; bank++ } })
+            if (res) { ok++; jobItem(true, `${lb}: ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €`) }
+            else if (!b) { dup++; jobItem(false, `${lb}: ${tt('duplicate')}`) } else jobItem(false, `${lb}: Kontoauszug`)
+          } catch (e) { err = errMsg(e); jobItem(false, `${lb}: ${err}`) }
         })
-        toast(`${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${err ? ` · ${err}` : ''}`)
-      } catch (e) { toast(errMsg(e)) }
+        const msg = `${ok ? '✓' : '⚠'} ${tt('staffResult', { n: String(ok) })}${dup ? ` · ${tt('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${(lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua')}` : ''}${err ? ` · ${err}` : ''}`
+        toast(msg); jobNote(msg)
+      } catch (e) { toast(errMsg(e)); jobNote('⚠ ' + errMsg(e)) }
       finally { ps.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)); bump(-1) }
     })()
   }
@@ -176,32 +187,58 @@ export default function Scan() {
         const groups = kind === 'purchase' ? await splitScan(rid!, pages, setBusy) : [all]
         if (groups.length > 1) {
           const known = knownKeys
-          let auto = 0, open = 0, dup = 0, done = 0
+          let auto = 0, open = 0, dup = 0, done = 0, bank = 0, fail = 0
+          const held = new Map<string, string>()
           setBusy(`📄 0/${groups.length}`)
           await eachParallel(groups, async (g) => {
-            const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known })
-            if (!res) dup++; else if (res.auto) auto++; else open++
+            let b = false
+            // Lỗi một hoá đơn không làm dừng các hoá đơn khác; ghi lại để xem chi tiết
+            try {
+              const res = await saveInvoice(rid!, g, { manage: m, pay, categories, known, onBank: () => { b = true; bank++ } })
+              if (!res) { if (!b) { dup++; jobItem(false, `${g.pages}: ${t('duplicate')}`) } else jobItem(false, `${g.pages}: Kontoauszug`) }
+              else { if (res.auto) auto++; else open++; jobItem(true, `${g.pages}: ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €${res.auto ? '' : ` (${t('toReview')})`}`) }
+              if (res?.held) held.set(res.id, res.held)
+            } catch (e) { fail++; jobItem(false, `${g.pages}: ${errMsg(e)}`) }
             setBusy(`📄 ${++done}/${groups.length}`)
           })
-          toast(`✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}`)
+          const msg = `✓ ${t('staffResult', { n: String(auto + open) })}${auto ? ` · ${t('autoOk')}: ${auto}` : ''}${open ? ` · ${t('toReview')}: ${open}` : ''}${dup ? ` · ${t('dupSkipped', { n: String(dup) })}` : ''}${bank ? ` · ${bank} ${lang === 'de' ? 'Kontoauszug übersprungen' : 'Kontoauszug, bỏ qua'}` : ''}${fail ? ` · ⚠ ${fail} ${lang === 'de' ? 'Fehler' : 'lỗi'}` : ''}`
+          toast(msg); jobNote(msg)
+          if (held.size) alert(t('kbLockedPending', { m: [...new Set(held.values())].map(monthLabel).join(', '), n: String(held.size) }))
           setPages([]); setPay(null); setBusy('')
           if (open) nav(`/r/${rid}?v=review`)
           return
         }
+        let bankOne = false
         const res = await saveInvoice(rid!, groups[0], {
           kind, manage: m, pay, categories,
           onDup: (pi, date, gross) => window.confirm(`${t('duplicate')}\n\n${pi.supplier} · ${date.split('-').reverse().join('.')} · ${gross.toFixed(2).replace('.', ',')} €\n\n${t('saveAnyway')}?`),
           onUpload: () => setBusy(t('uploading')),
+          onBank: () => { bankOne = true },
         })
         if (lastAiError) toast(`⚠ AI: ${lastAiError}`)
-        if (!res) { setBusy(''); toast(t('duplicate')); return }
+        if (!res && bankOne) { const m0 = lang === 'de' ? 'Kontoauszug erkannt – kein Beleg, nicht gespeichert' : 'Đây là Kontoauszug ngân hàng, không phải hoá đơn – không lưu'; setBusy(''); setPages([]); toast(m0); jobNote(m0); return }
+        if (!res) { setBusy(''); toast(t('duplicate')); jobNote(t('duplicate')); return }
+        jobNote(`${res.auto ? '✓' : '🔎'} ${res.supplier || '—'} · ${res.gross.toFixed(2).replace('.', ',')} €`)
         if (res.auto) { toast(`✓ ${t('autoOk')}: ${res.supplier} · ${res.gross.toFixed(2).replace('.', ',')} €`); setPages([]); setPay(null); setBusy(''); return }
+        if (res.held) alert(t('kbLockedSave', { m: monthLabel(res.held) }))
         nav(`/r/${rid}/doc/${res.id}`)
         return
       }
       // Z-Bon
       const imgs = pages.filter((p) => !p.type.includes('xml'))
-      const aiZ = await aiReadZbon(rid!, imgs)
+      const full = await aiReadZbonFull(rid!, imgs)
+      const aiZ = full?.z ?? null
+      // Z tổng (nhiều ngày / cả tháng): chỉ lưu vào thư mục Z-Bon, không vào Kassenbuch
+      if (aiZ && full?.period && (full.period.to || aiZ.z_date)) {
+        setBusy(t('uploading'))
+        const end = (full.period.to || aiZ.z_date)!
+        const files = await uploadFiles(rid!, end, pages.map((p) => p.blob), pages.map((p) => p.name))
+        const rep = await saveZReport(rid!, aiZ, full.period, files, pages.map((p) => p.name).join(', '))
+        toast(`✓ ${lang === 'de' ? 'Z-Gesamtbericht im Ordner Z-Bon abgelegt (nicht im Kassenbuch)' : 'Đã lưu Z tổng vào thư mục Z-Bon (không vào Kassenbuch)'}`)
+        setPages([]); setBusy('')
+        nav(`/r/${rid}/archive?f=Rechnungsausgang&m=${rep.period}`)
+        return
+      }
       let text = aiZ ? 'AI: ' + JSON.stringify(aiZ) : ''
       if (!aiZ) for (const p of imgs) { try { text += (await readText(p.blob, p.type)) + '\n' } catch { /* đọc lỗi: nhập tay */ } }
       setBusy(t('uploading'))
@@ -210,7 +247,7 @@ export default function Scan() {
       const files = await uploadFiles(rid!, date, pages.map((p) => p.blob), pages.map((p) => p.name))
       nav(`/r/${rid}/z/new`, { state: { parsed: z, files, ocr_text: text } })
     } catch (e) {
-      toast(errMsg(e)); setBusy('')
+      toast(errMsg(e)); jobNote('⚠ ' + errMsg(e)); setBusy('')
     } finally { bump(-1) }
   }
 
@@ -231,7 +268,7 @@ export default function Scan() {
           </div>
         )}
         {staffDone && <div className="alert ok">✓ {t('staffQueued')} {t('staffNote')}</div>}
-        {(queue.n > 0 || prep) && <div className="alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'sticky', top: 0, zIndex: 3 }}><span className="spinner" style={{ width: 18, height: 18, flex: 'none' }} /><span>{prep ? `${t('preparing')} ${prep}` : <>{queue.text && <b>{queue.text} · </b>}{t('staffWorking', { n: String(queue.n) })}</>}</span></div>}
+        {prep && <div className="alert warn" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'sticky', top: 0, zIndex: 3 }}><span className="spinner" style={{ width: 18, height: 18, flex: 'none' }} /><span>{prep ? `${t('preparing')} ${prep}` : <>{queue.text && <b>{queue.text} · </b>}{t('staffWorking', { n: String(queue.n) })}</>}</span></div>}
 
         <input ref={cam} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
         <input ref={pick} type="file" accept="image/*,application/pdf,.xml,text/xml,application/xml" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />

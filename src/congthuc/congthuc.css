@@ -155,3 +155,34 @@ table.rc-tab { width: 100%; border-collapse: collapse; }
 .rc-drop-hint { font-size: .75rem; opacity: .8; }
 .rc-photo-in.drag-over .rc-photo-btn, .rc-photo-in.drag-over > button.small { border-color: var(--brand); border-style: solid; background: var(--brand-2); }
 .rc-photo-in.drag-over { outline: none !important; background: none !important; }
+
+/* Nhập → số suất */
+.rc-use { display: grid; gap: 8px; margin-top: 8px; }
+.rc-use-row { padding: 10px 12px; }
+.rc-use-h { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; padding: 0; text-align: left; color: inherit; min-height: 0; }
+.rc-use-q { font-weight: 700; font-size: 1.05rem; white-space: nowrap; }
+.rc-use-sum { margin-top: 4px; color: var(--muted); }
+.rc-use-t { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: .88rem; }
+.rc-use-t th { text-align: left; font-weight: 600; color: var(--muted); font-size: .78rem; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.rc-use-t td { padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.rc-use-t .num, .rc-use-t th:not(:first-child) { text-align: right; white-space: nowrap; }
+
+/* Chọn dạng thẻ / danh sách */
+.rc-viewbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.rc-viewbar p { margin: 0; }
+.rc-view-sw { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.rc-view-sw button { min-height: 34px; min-width: 40px; padding: 0 10px; border: 0; border-radius: 0; background: transparent; font-size: 1rem; }
+.rc-view-sw button.sel { background: var(--brand); color: #1a1208; }
+.rc-list-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.rc-list { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.rc-list th { text-align: left; font-size: .78rem; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.rc-list td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.rc-list tr:last-child td { border-bottom: 0; }
+.rc-list tbody tr { cursor: pointer; }
+.rc-list tbody tr:hover { background: color-mix(in srgb, var(--brand) 6%, transparent); }
+.rc-list .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rc-list .rc-badge { position: static; font-size: .7rem; }
+.rc-list .rc-tag { margin-left: 6px; }
+.rc-sort { background: none; border: 0; padding: 0; min-height: 0; font: inherit; color: inherit; cursor: pointer; }
+.rc-sort.on { color: var(--brand); }
+@media (max-width: 520px) { .rc-list { font-size: .82rem; } .rc-list th, .rc-list td { padding: 7px 6px; } }

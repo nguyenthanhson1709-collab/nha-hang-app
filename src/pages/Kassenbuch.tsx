@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { DateField } from '../components/PeriodBar'
+import { zChecks } from '../lib/zcheck'
 import { supabase, errMsg, signedUrl, type CashCount, type CashMove, type ZBon } from '../lib/supabase'
 import { canManage, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
@@ -31,11 +32,14 @@ export default function Kassenbuch() {
   const [period, setPeriod] = useState(thisMonth())
   useFollowMonth(setPeriod)
   const [rows, setRows] = useState<KbLine[] | null>(null)
-  const { categories } = useApp()
+  const { categories, profile } = useApp()
   const [counts, setCounts] = useState<CashCount[]>([])
   const [opening, setOpening] = useState(0)
   const [locked, setLocked] = useState(false)
   const [missing, setMissing] = useState<string[]>([])
+  const [zBad, setZBad] = useState<ZBon[]>([])
+  // Tổng cuối trang: Viva Wallet, Umsatz và thẻ theo Z-Bon (người dùng yêu cầu 03.12.2026)
+  const [sums, setSums] = useState<{ viva: number; umsatz: number; zCard: number; nz: number } | null>(null)
   const [move, setMove] = useState<{ type: MoveType; date: string; amount: number; description: string; channel?: string } | null>(null)
   const [viva, setViva] = useState(false)
   // Tháng trước ngày bắt đầu dùng app: Kassenbuch cũ nhập từ Excel, chỉ xem (bảng nh_kb_legacy)
@@ -66,6 +70,7 @@ export default function Kassenbuch() {
       }
     }
     setLegacy(false)
+    setSums(null)
     const { from, to } = monthRange(period)
     const [kb, c, lk, mv, docs, zq] = await Promise.all([
       kassenbuch(rid!, period),
@@ -82,6 +87,9 @@ export default function Kassenbuch() {
     const have = new Set(((zq.data || []) as ZBon[]).map((z) => z.z_date))
     const today = todayIso()
     setMissing(daysOfMonth(period).filter((d) => d < today && !have.has(d) && (!r.opening_date || d >= r.opening_date)))
+    const zs = (zq.data || []) as ZBon[]
+    setZBad(zs.filter((z) => zChecks(z).bad).sort((a, b) => a.z_date.localeCompare(b.z_date)))
+    setSums({ viva: r2((mv.data || []).filter((x) => x.channel === 'viva').reduce((a, x) => a + Number(x.amount), 0)), umsatz: r2(zs.reduce((a, z) => a + Number(z.total), 0)), zCard: r2(zs.reduce((a, z) => a + Number(z.card_pos), 0)), nz: zs.length })
     setRows(kbLines(docs, (zq.data || []) as ZBon[], (mv.data || []) as CashMove[], r, period, op, categories))
   }, [rid, period, r, categories])
   useEffect(() => { load() }, [load])
@@ -144,6 +152,15 @@ export default function Kassenbuch() {
     if (error) { toast(errMsg(error)); return }
     setCount(null); load()
   }
+  // Khoá / mở khoá Kassenbuch tháng (chỉ chủ). Thay cho "khoá sổ tháng" cũ (người dùng yêu cầu 03.12.2026)
+  async function setKbLock(on: boolean) {
+    if (!confirm(t(on ? 'lockConfirm' : 'unlockConfirm', { m: monthLabel(period) }))) return
+    const q = on
+      ? supabase.from('nh_periods').insert({ restaurant_id: rid, period, locked_by: profile.id })
+      : supabase.from('nh_periods').delete().eq('restaurant_id', rid!).eq('period', period)
+    const { error } = await q
+    if (error) toast(errMsg(error)); else { toast(on ? '🔒' : '🔓'); load() }
+  }
   async function delMove(id: string) {
     if (!confirm(t('confirmDelete'))) return
     const { error } = await supabase.from('nh_cash_moves').delete().eq('id', id)
@@ -170,8 +187,14 @@ export default function Kassenbuch() {
       <div className="page">
         <MonthBar value={period} onChange={setPeriod} />
         {legacy ? <div className="alert warn">📄 {lang === 'de' ? 'Altes Kassenbuch (aus Excel übernommen), nur zur Ansicht. Das Kassenbuch in der App beginnt am' : 'Kassenbuch cũ (nhập từ Excel), chỉ xem. Kassenbuch trong app bắt đầu từ'} {dmy(r.opening_date!)}.</div>
-          : locked && <div className="alert warn">🔒 {t('locked')} · {t('lockedHint')}</div>}
+          : locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(period)} · {t('lockedHint')}</div>}
         {negative && <div className="alert err">{t('negativeBalance')}</div>}
+        {!legacy && zBad.length > 0 && (
+          <div className="alert err">
+            <b>⚠ {lang === 'de' ? 'Z-Bon mit Abweichung (Netto + MwSt ≠ Brutto oder Summe der Steuersätze ≠ Gesamt)' : 'Z-Bon lệch số (Netto + MwSt ≠ Brutto hoặc tổng các mức ≠ tổng doanh thu)'} ({zBad.length}):</b>{' '}
+            {zBad.map((z, i) => <span key={z.id}>{i > 0 && ' · '}<Link to={`/r/${rid}/z/${z.id}`}>{dmy(z.z_date)}</Link></span>)}
+          </div>
+        )}
         {missing.length > 0 && (
           <div className="alert warn">
             <b>{t('missingZbon')} ({missing.length}):</b> {missing.map((d) => d.slice(8) + '.').join(' ')}{' '}
@@ -183,6 +206,13 @@ export default function Kassenbuch() {
           <div className="stat"><div className="l">+ / −</div><div className="v small"><span className="kb-in">{eur(ein)}</span><br /><span className="kb-out">{eur(aus)}</span></div></div>
           <div className="stat"><div className="l">{t('cashBalance')}</div><div className="v">{eur(opening + ein - aus)}</div></div>
         </div>
+        {!legacy && profile.is_owner && rows && (
+          <div className="row wrap" style={{ marginBottom: 12 }}>
+            {locked
+              ? <button onClick={() => setKbLock(false)}>🔓 {t('unlockKb')} {monthLabel(period)}</button>
+              : <button className="danger" onClick={() => setKbLock(true)}>🔒 {t('lockMonth')} {monthLabel(period)}</button>}
+          </div>
+        )}
         {!locked && (
           <div className="row wrap" style={{ marginBottom: 12 }}>
             <button className="primary" onClick={openCount}>🧮 {t('count')}</button>
@@ -215,6 +245,14 @@ export default function Kassenbuch() {
               <tfoot><tr><td /><td>Summe</td><td className="num">{eur(tot.ein, false)}</td><td className="num">{eur(tot.aus, false)}</td><td /><td className="num">{eur(tot.ust, false)}</td><td className="num">{eur(tot.vst, false)}</td><td className="num">{eur(tot.einNetto, false)}</td><td className="num">{eur(tot.ausNetto, false)}</td><td className="num">{eur(opening + tot.ein - tot.aus, false)}</td><td /><td>Endbestand</td></tr></tfoot>
             </table>
           </FitTable>
+        )}
+        {!legacy && sums && rows && rows.length > 0 && (
+          <div className="card" style={{ margin: '8px 0', maxWidth: 520 }}>
+            <div className="row between"><span>{lang === 'de' ? 'Viva Wallet gesamt (Karte)' : 'Tổng Viva Wallet (thẻ)'}</span><b>{eur(sums.viva)}</b></div>
+            <div className="row between"><span>{lang === 'de' ? 'Umsatz gesamt lt. Z-Bon' : 'Tổng Umsatz theo Z-Bon'} <span className="small muted">({sums.nz} Z)</span></span><b>{eur(sums.umsatz)}</b></div>
+            <div className="row between"><span>{lang === 'de' ? 'Kartenzahlung lt. Z-Bon' : 'Tổng Kartenzahlung trên Z'}</span><b>{eur(sums.zCard)}</b></div>
+            <div className="row between small muted"><span>{lang === 'de' ? 'Differenz Viva − Z-Karte' : 'Chênh lệch Viva − thẻ trên Z'}</span><span>{eur(r2(sums.viva - sums.zCard))}</span></div>
+          </div>
         )}
         {!legacy && <div className="small muted">{monthLabel(period)} · Z-Bon <Link to={`/r/${rid}/scan?type=zbon`}>+ {t('scanZbon')}</Link></div>}
       </div>

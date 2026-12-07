@@ -23,6 +23,7 @@ for (const f of ['027_nh_viva_card_tip_zbon.sql', '028_nh_viva_month_tip.sql', '
 }
 await db.exec(readFileSync('supabase/migrations/038_nh_trinkgeld.sql', 'utf8'))
 await db.exec(readFileSync('supabase/migrations/038_nh_trinkgeld.sql', 'utf8')) // zweimal: sicher wiederholbar
+await db.exec(readFileSync('supabase/migrations/060_nh_tg_pay_negative.sql', 'utf8'))
 await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated; grant usage on all sequences in schema public to authenticated;`)
 
 const O = '11111111-1111-4111-8111-111111111111', M = '22222222-2222-4222-8222-222222222222', S = '33333333-3333-4333-8333-333333333333'
@@ -87,7 +88,7 @@ const mv = await q(`select description, amount::float a, channel, move_date from
 ok(mv.length === 1 && mv[0].a === 100 && /Trinkgeld-Auszahlung 10\/2026 – An Nguyen – TG-2026-10/.test(String(mv[0].description)), 'Kassenbuch-Eintrag „Trinkgeld-Auszahlung 10/2026 – Name – TG-2026-10“')
 ok((await q(`select status from nh_tg_settlements where id=$1`, [sid]))[0].status === 'teilweise', 'Status: Teilweise ausgezahlt')
 ok(err(await as(M, () => q(`select nh_tg_pay($1, 9000, current_date, 'bar', '', '', '', '', true)`, [L1])), /offenen Betrag/), 'Überzahlung abgelehnt')
-ok(err(await as(M, () => q(`select nh_tg_pay($1, 8000, current_date, 'bar', '', '', '', '', true)`, [L1])), /Kassenbestand reicht nicht/), 'Nicht genug Bargeld in der Kasse: abgelehnt (kein negativer Bestand)')
+ok(err(await as(M, async () => { await q(`select nh_tg_pay($1, 8000, current_date, 'bar', '', '', '', '', true)`, [L1]); throw new Error('ROLLBACK_OK') }), /ROLLBACK_OK/), 'Nicht genug Bargeld: trotzdem erfasst (Kassenbuch darf negativ werden, App warnt)')
 ok(err(await as(M, () => q(`select nh_tg_pay($1, 100, current_date + 3, 'bar', '', '', '', '', true)`, [L1])), /Zukunft/), 'Auszahlungsdatum in der Zukunft abgelehnt')
 ok(!(await as(M, () => q(`select nh_tg_pay($1, 8000, current_date - 1, 'ueberweisung', '', 'SEPA-123', '', '', true)`, [L1])) instanceof Error), 'Restzahlung per Überweisung (kein Kassenbuch-Eintrag)')
 ok((await q(`select count(*)::int n from nh_cash_moves where channel='trinkgeld'`))[0].n === 1, 'Überweisung bucht nichts im Kassenbuch')

@@ -6,6 +6,11 @@ import PdfSheet from '../components/PdfSheet'
 import { dropProps } from '../lib/drop'
 import { useApp } from '../lib/app'
 import { todayIso } from '../lib/format'
+import { supabase } from '../lib/supabase'
+import { lastDay } from './calc'
+
+/** Ngày mặc định trên chứng từ chi tip = ngày cuối tháng quyết toán (người dùng chốt 03.12.2026), không quá hôm nay */
+const payDate = (period: string) => { const d = lastDay(period); return d < todayIso() ? d : todayIso() }
 import { useTT, useVD, useLabels, PAY_VI } from './i18n'
 import { useTg, StatusTag } from './TgApp'
 import { usePicked, Picker } from './Verteilung'
@@ -53,7 +58,7 @@ export default function Auszahlungen() {
   const lineOf = new Map(lines.map((l) => [l.id, l]))
   const nameOf = (l?: Line) => (l ? [l.first_name, l.last_name].filter(Boolean).join(' ') : '—')
   const shown = rows.filter((x) => !q || nameOf(x.l).toLowerCase().includes(q.toLowerCase()) || (x.l.personnel_no || '').includes(q))
-  const newForm = (ids: string[], amount: number): Form => ({ lines: ids, amount: amount / 100, date: todayIso(), method: 'bar', receipt: '', ref: '', by: profile.full_name || profile.email || '', remarks: '', kb: settings.kassenbuch })
+  const newForm = (ids: string[], amount: number): Form => ({ lines: ids, amount: amount / 100, date: payDate(s!.period), method: 'bar', receipt: '', ref: '', by: profile.full_name || profile.email || '', remarks: '', kb: settings.kassenbuch })
 
   async function submit() {
     if (!form) return
@@ -69,6 +74,13 @@ export default function Auszahlungen() {
         ok++
       }
       setForm(null)
+      if (form.method === 'bar' && form.kb) {
+        // Kassenbuch được phép âm (chưa khoá), chỉ cảnh báo
+        const end = new Date(Date.UTC(+form.date.slice(0, 4), +form.date.slice(5, 7), 0)).toISOString().slice(0, 10)
+        const { data: low } = await supabase.from('nh_kassenbuch').select('saldo, entry_date').eq('restaurant_id', s!.restaurant_id).gte('entry_date', form.date).lte('entry_date', end).order('saldo').limit(1)
+        const lo = low?.[0]
+        if (lo && Number(lo.saldo) < 0) alert(vd(`⚠ Kassenbuch bị âm: ${Number(lo.saldo).toFixed(2).replace('.', ',')} € ngày ${dmy(lo.entry_date)}. Nhớ ghi Bankabhebung/Einlage hoặc tải đủ Z-Bon trước khi khoá Kassenbuch.`, `⚠ Kassenbestand negativ: ${Number(lo.saldo).toFixed(2).replace('.', ',')} € am ${dmy(lo.entry_date)}. Vor dem Sperren Bankabhebung/Einlage buchen.`))
+      }
       toast(vd(`Đã ghi ${ok} khoản chi${form.method === 'bar' && form.kb ? ' và ghi vào Kassenbuch' : ''}`, `${ok} Auszahlung(en) erfasst${form.method === 'bar' && form.kb ? ' und im Kassenbuch gebucht' : ''}`))
     } catch (e) { toast(`${ok ? vd(`Đã ghi ${ok}, sau đó lỗi: `, `${ok} erfasst, dann Fehler: `) : ''}${tgErr(e)}`) }
     await load(); await reload()
@@ -174,7 +186,7 @@ export default function Auszahlungen() {
             <label className="f"><span>{tr('Bemerkungen')}</span><input value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} /></label>
           </div>
           {form.method === 'bar' && <label className="row" style={{ marginBottom: 10 }}><input type="checkbox" checked={form.kb} onChange={(e) => setForm({ ...form, kb: e.target.checked })} />
-            <span>{tr('Im Kassenbuch buchen')}: „Trinkgeld-Auszahlung {s.period.slice(5)}/{s.period.slice(0, 4)} – Name – {s.beleg_no}“ am Auszahlungsdatum (Kassenbestand wird geprüft)</span></label>}
+            <span>{tr('Im Kassenbuch buchen')}: „Trinkgeld-Auszahlung {s.period.slice(5)}/{s.period.slice(0, 4)} – Name – {s.beleg_no}“ am Auszahlungsdatum</span></label>}
           <p className="small muted">{tr('Bitte nur erfassen, wenn das Geld tatsächlich ausgezahlt wurde.')}</p>
           <button className="primary block" disabled={!!busy} onClick={submit}>{busy === 'pay' ? '…' : tr('Auszahlung bestätigen')}</button>
         </>}

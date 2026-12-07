@@ -4,12 +4,13 @@ import { DateField } from '../components/PeriodBar'
 import { goBack } from '../lib/nav'
 import { supabase, errMsg, signedUrl, BUCKET, type ZBon } from '../lib/supabase'
 import { canManage, useRole } from '../lib/app'
-import { useT } from '../lib/i18n'
+import { useLang, useT } from '../lib/i18n'
 import { eur, monthLabel, r2, todayIso } from '../lib/format'
 import { lockedPeriods } from '../lib/data'
 import type { ParsedZ } from '../lib/ocr'
 import { Money, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { PdfPreview } from '../components/PdfPreview'
+import { zChecks } from '../lib/zcheck'
 
 type Z = Omit<ZBon, 'id' | 'restaurant_id' | 'period' | 'cash_revenue' | 'created_by' | 'created_at'>
 
@@ -22,6 +23,7 @@ export default function ZbonReview() {
   const { rid, id } = useParams()
   const loc = useLocation()
   const t = useT()
+  const { lang } = useLang()
   const nav = useNavigate()
   const r = useRestaurant(rid)
   const role = useRole(rid)
@@ -57,10 +59,7 @@ export default function ZbonReview() {
   const cardRev = z.card_terminal == null ? z.card_pos : r2(z.card_terminal - z.tip_card)
   const cashRev = r2(z.total - cardRev - (z.transfer_pos || 0))
   const diff = z.card_terminal == null ? 0 : r2(z.card_pos - cardRev)
-  const bad7 = Math.abs(z.net7 + z.tax7 - z.gross7) > 0.02
-  const bad19 = Math.abs(z.net19 + z.tax19 - z.gross19) > 0.02
-  const badTotal = Math.abs(z.gross7 + z.gross19 - z.total) > 0.02
-  const badPay = Math.abs(z.cash_pos + z.card_pos + (z.transfer_pos || 0) - z.total) > 0.02
+  const { bad7, bad19, badTotal, badPay } = zChecks(z)
   const readOnly = locked
 
   async function save() {
@@ -99,7 +98,7 @@ export default function ZbonReview() {
             : <a key={u.path} href={u.url} target="_blank" rel="noreferrer"><img src={u.url} alt="" /></a>)}
         </div>
         <div>
-          {locked && <div className="alert warn">🔒 {t('locked')} ({monthLabel(period)})</div>}
+          {locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(period)} · {t('lockedHint')}</div>}
           <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0 }}>
             <div className="card">
               <div className="grid2">
@@ -112,7 +111,10 @@ export default function ZbonReview() {
               <div className="grid3"><Row label={t('net')} k="net7" /><Row label={t('tax')} k="tax7" bad={bad7} /><Row label={t('gross')} k="gross7" /></div>
               <h3>{t('revenue19')}</h3>
               <div className="grid3"><Row label={t('net')} k="net19" /><Row label={t('tax')} k="tax19" bad={bad19} /><Row label={t('gross')} k="gross19" /></div>
+              <Row label={lang === 'de' ? '0 % (Gutschein einlösen / Gutscheinverkauf)' : '0 % (Gutschein einlösen / bán Gutschein, có thể âm)'} k="gross0" bad={badTotal} />
               <Row label={t('totalRevenue')} k="total" bad={badTotal} />
+              {!readOnly && badTotal && <button className="ghost small" style={{ minHeight: 30 }} onClick={() => set('gross0', r2(z.total - z.gross7 - z.gross19))}>
+                0 % = {eur(r2(z.total - z.gross7 - z.gross19))} ({lang === 'de' ? 'Rest zur Gesamtsumme' : 'phần còn lại cho khớp tổng'})</button>}
               {(bad7 || bad19 || badTotal) && <div className="alert err">{t('mismatch')}</div>}
             </div>
             <div className="card">

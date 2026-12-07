@@ -31,5 +31,23 @@ const only = aggregate(txList(body), { sourceCodes: ['1111'] })
 eq('lọc Source Code', only.get('2026-11-26')?.amount, 90.5)
 eq('camelCase', aggregate([{ transactionId: 'x', amount: 7.25, statusId: 'F', transactionTypeId: 5, insDate: '2026-11-26T14:32:10.32+02:00' }]).get('2026-11-26')?.amount, 7.25)
 
+// Huỷ / hoàn tiền trên máy POS (type 7): trừ đi; nếu giao dịch gốc đã bị bỏ (X) thì không trừ lần nữa
+const v = aggregate([
+  { TransactionId: 'p1', Amount: 100, StatusId: 'F', TransactionTypeId: 5, InsDate: '2026-11-30T19:00:00' },
+  { TransactionId: 'p2', Amount: 80.14, StatusId: 'F', TransactionTypeId: 5, InsDate: '2026-11-30T19:10:00' },
+  { TransactionId: 'v2', Amount: 80.14, StatusId: 'F', TransactionTypeId: 7, ParentId: 'p2', InsDate: '2026-11-30T19:20:00' },
+  { TransactionId: 'p3', Amount: 20, StatusId: 'X', TransactionTypeId: 5, InsDate: '2026-11-30T19:30:00' },
+  { TransactionId: 'v3', Amount: 20, StatusId: 'F', TransactionTypeId: 7, ParentId: 'p3', InsDate: '2026-11-30T19:31:00' },
+]).get('2026-11-30')
+// Dữ liệu thật (không có TransactionTypeId): gốc X + bản âm trỏ tới gốc -> không tính cả hai; hoàn âm của giao dịch F -> trừ
+const w = aggregate([
+  { TransactionId: 'q1', Amount: 100, StatusId: 'F', InsDate: '2026-11-04T20:00:00+02:00' },
+  { TransactionId: 'q2', Amount: 42.9, StatusId: 'X', InsDate: '2026-11-04T23:41:49+02:00' },
+  { TransactionId: 'q3', Amount: -42.9, StatusId: 'F', ParentId: 'q2', InsDate: '2026-11-04T23:42:27+02:00' },
+  { TransactionId: 'q4', Amount: 30, StatusId: 'R', InsDate: '2026-11-04T21:00:00+02:00' },
+  { TransactionId: 'q5', Amount: -10, StatusId: 'F', ParentId: 'q4', InsDate: '2026-11-04T22:00:00+02:00' },
+]).get('2026-11-04')
+eq('huỷ ngay và hoàn một phần', w && [w.amount, w.refunds, w.n], [120, 10, 2])
+eq('huỷ type 7', v && [v.amount, v.refunds], [100, 80.14])
 console.log(fail ? `${fail} sai` : 'Tất cả đúng')
 process.exit(fail ? 1 : 0)
