@@ -14,6 +14,7 @@ import { PayTag, Top, toast, useRestaurant } from '../components/ui'
 import { MonthBar } from '../components/MonthBar'
 import { liveFlags } from '../lib/lines'
 import { fillUnits } from '../lib/ai'
+import { zChecks } from '../lib/zcheck'
 import { bulkUpload, bulkZbon, MAX_MB, MAX_PAGES, type BulkResult, type ZBulkResult } from '../lib/bulk'
 import { TileIcon } from '../components/Icons'
 
@@ -454,7 +455,7 @@ export default function Archive() {
           ))}
           {!found && folder === 'Rechnungsausgang' && zbons.map((z) => (
             <Link className="it" key={z.id} to={`/r/${rid}/z/${z.id}`}>
-              <div className="grow"><div className="t">Z-Bon</div><div className="small muted">{dmy(z.z_date)}</div></div>
+              <div className="grow"><div className="t">Z-Bon {zChecks(z).bad && <span className="tag err">⚠ {lang === 'de' ? 'Abweichung' : 'Lệch số'}</span>}</div><div className="small muted">{dmy(z.z_date)}</div></div>
               <div className="num">{eur(z.total)}</div>
             </Link>
           ))}
