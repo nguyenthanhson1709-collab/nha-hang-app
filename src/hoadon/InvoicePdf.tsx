@@ -88,11 +88,13 @@ export interface InvoicePdfProps {
   invoice: Invoice
   items: InvoiceItem[]
   qrDataUrl?: string | null
+  /** Mahnung: gleicher Briefkopf, statt Positionen die offene Rechnung + Mahngebühr */
+  dunning?: { level: 1 | 2; date: string; dueDate: string; fee: number } | null
 }
 
 const rateLabel = (r: number) => fmt(r).replace(',00', '')
 
-export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfProps) {
+export function InvoicePdf({ company, invoice, items, qrDataUrl, dunning }: InvoicePdfProps) {
   const totals = computeTotals(items, invoice.price_mode ?? 'gross')
   const lang = invoice.language === 'en' ? 'en' : 'de'
   const t = T[lang]
@@ -103,7 +105,8 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
   const isNet = invoice.price_mode === 'net'
   const unitPrice = (it: InvoiceItem) => isNet ? round2(netOf(it.unit_price_gross, it.tax_rate)) : Number(it.unit_price_gross)
   const lineTotal = (it: InvoiceItem) => round2(Number(it.quantity) * unitPrice(it))
-  const docTitle = isQuote ? (isDraft ? t.quoteDraft : t.quote) : (isDraft ? t.draft : t.invoice)
+  const dun = dunning && !isQuote && invoice.invoice_number ? dunning : null
+  const docTitle = dun ? t.dunTitle(dun.level) : isQuote ? (isDraft ? t.quoteDraft : t.quote) : (isDraft ? t.draft : t.invoice)
   // Finalisierte Rechnungen haben immer due_date; Entwürfe zeigen dasselbe Datum, das beim Abschluss gesetzt würde
   const dueDate = invoice.due_date || (!isQuote && invoice.invoice_date ? addDays(invoice.invoice_date, company.payment_days ?? 7) : null)
   const manyRates = totals.taxGroups.length > 1
@@ -111,7 +114,17 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
   const register = [company.register_court ? `${t.court} ${company.register_court}` : '', company.register_number ? (/^\d/.test(company.register_number) ? `HRB ${company.register_number}` : company.register_number) : ''].filter(Boolean).join(', ')
   const senderLine = [company.name, company.street, [company.zip, company.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
 
-  const meta: [string, string][] = [
+  const fee = dun ? round2(Number(dun.fee) || 0) : 0
+  const payAmount = round2(totals.gross + fee)
+  const dunMeta: [string, string][] = dun ? [
+    [t.dunDate, fmtDate(dun.date)],
+    [t.number, invoice.invoice_number ?? '—'],
+    ...(c.customer_number ? [[t.customerNo, String(c.customer_number)] as [string, string]] : []),
+    [t.date, fmtDate(invoice.invoice_date)],
+    ...(invoice.due_date ? [[t.dunDueSince, fmtDate(invoice.due_date)] as [string, string]] : []),
+    [t.dunNewDue, fmtDate(dun.dueDate)],
+  ] : []
+  const meta: [string, string][] = dun ? dunMeta : [
     [isQuote ? t.quoteNumber : t.number, invoice.invoice_number ?? '—'],
     ...(c.customer_number ? [[t.customerNo, String(c.customer_number)] as [string, string]] : []),
     [isQuote ? t.quoteDate : t.date, fmtDate(invoice.invoice_date)],
@@ -162,6 +175,27 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
           </View>
         </View>
 
+        {dun ? <>
+          <Text style={s.intro}>{t.dunHello}{'\n\n'}{t.dunIntro(dun.level)}</Text>
+          <View>
+            <View style={s.th}>
+              <Text style={s.cName}>{t.desc}</Text>
+              <Text style={{ width: 110 }}>{t.dunDueSince}</Text>
+              <Text style={s.cTotal}>{t.amount} €</Text>
+            </View>
+            <View style={s.tr} wrap={false}>
+              <Text style={s.cName}>{t.dunInvoice(invoice.invoice_number ?? '', fmtDate(invoice.invoice_date))}</Text>
+              <Text style={{ width: 110 }}>{fmtDate(invoice.due_date)}</Text>
+              <Text style={s.cTotal}>{fmt(totals.gross)}</Text>
+            </View>
+          </View>
+          <View style={s.sums} wrap={false}>
+            <View style={s.sumRow}><Text style={s.sumLabel}>{t.dunInvAmount}</Text><Text>{fmt(totals.gross)} €</Text></View>
+            {fee > 0 ? <View style={s.sumRow}><Text style={s.sumLabel}>{t.dunFee}</Text><Text>{fmt(fee)} €</Text></View> : null}
+            <View style={s.grandBox}><Text style={s.grandLabel}>{t.dunOpen}</Text><Text style={s.grandValue}>{fmt(payAmount)} €</Text></View>
+          </View>
+          <Text style={s.closing}>{t.dunClosing(dun.level, fmtDate(dun.dueDate), company.name)}</Text>
+        </> : <>
         <Text style={s.intro}>{fillTemplate(invoice.intro_text || companyText(company, lang, 'intro_text', invoice.doc_type), vars)}</Text>
 
         {/* Positionen: Kopfzeile wiederholt sich auf jeder Seite, Zeilen werden nicht getrennt */}
@@ -205,6 +239,7 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
         </View>
 
         <Text style={s.closing}>{fillTemplate(invoice.closing_text || companyText(company, lang, 'closing_text', invoice.doc_type), vars)}</Text>
+        </>}
 
         {/* Zahlung: QR links, Hinweise rechts (nur Rechnungen) */}
         {!isQuote && company.iban ? (
@@ -217,7 +252,7 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl }: InvoicePdfPro
               <View style={s.payRow}><Text style={s.payLabel}>IBAN</Text><Text>{company.iban}</Text></View>
               {company.bic ? <View style={s.payRow}><Text style={s.payLabel}>BIC</Text><Text>{company.bic}</Text></View> : null}
               {invoice.invoice_number ? <View style={s.payRow}><Text style={s.payLabel}>{t.reference}</Text><Text>{qrReference(invoice.invoice_number)}</Text></View> : null}
-              <View style={s.payRow}><Text style={s.payLabel}>{t.amount}</Text><Text style={{ fontFamily: 'Helvetica-Bold' }}>{fmt(totals.gross)} €</Text></View>
+              <View style={s.payRow}><Text style={s.payLabel}>{t.amount}</Text><Text style={{ fontFamily: 'Helvetica-Bold' }}>{fmt(payAmount)} €</Text></View>
             </View>
           </View>
         ) : null}

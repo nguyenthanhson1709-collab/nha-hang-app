@@ -1,6 +1,6 @@
 // Đọc/ghi Supabase cho module viết hoá đơn. Mọi dữ liệu theo từng nhà hàng (restaurant_id).
 import { supabase } from '../lib/supabase'
-import type { Article, Company, Customer, CustomerSnapshot, Invoice, InvoiceItem, TextPresets } from './types'
+import type { Article, Company, Customer, CustomerSnapshot, Dunning, Invoice, InvoiceItem, TextPresets } from './types'
 import { computeTotals, round2 } from './money'
 
 function check<T>(res: { data: T; error: { message: string } | null }): T {
@@ -160,4 +160,16 @@ export async function getCounter(rid: string, period: string): Promise<number> {
 }
 export async function setCounter(rid: string, period: string, value: number) {
   check(await supabase.rpc('nh_inv_set_counter', { p_restaurant: rid, p_period: period, p_value: value }))
+}
+
+export async function listDunnings(rid: string): Promise<Dunning[]> {
+  return check(await supabase.from('nh_inv_dunnings').select('*').eq('restaurant_id', rid).order('level')) as Dunning[]
+}
+export async function addDunning(d: Omit<Dunning, 'id' | 'created_at'>) {
+  check(await supabase.from('nh_inv_dunnings').upsert(d, { onConflict: 'invoice_id,level' }))
+}
+export async function customerEmails(customerId: string | null): Promise<string> {
+  if (!customerId) return ''
+  const rows = check(await supabase.from('nh_inv_customers').select('emails').eq('id', customerId)) as { emails: string | null }[]
+  return rows[0]?.emails ?? ''
 }

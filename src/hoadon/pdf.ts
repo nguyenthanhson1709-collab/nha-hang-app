@@ -6,8 +6,10 @@ import { girocodeDataUrl, qrReference } from './girocode'
 import { computeTotals } from './money'
 import { trimLogoUrl } from './logo'
 
-export async function renderInvoicePdf(company: Company, invoice: Invoice, items: InvoiceItem[]): Promise<Blob> {
-  const total = computeTotals(items, invoice.price_mode ?? 'gross').gross
+export type DunningPdf = { level: 1 | 2; date: string; dueDate: string; fee: number }
+
+export async function renderInvoicePdf(company: Company, invoice: Invoice, items: InvoiceItem[], dunning?: DunningPdf | null): Promise<Blob> {
+  const total = Math.round((computeTotals(items, invoice.price_mode ?? 'gross').gross + (dunning ? Number(dunning.fee) || 0 : 0)) * 100) / 100
   let qr: string | null = null
   if (invoice.doc_type !== 'quote' && company.iban && company.bic && total > 0 && invoice.invoice_number) {
     qr = await girocodeDataUrl({
@@ -18,7 +20,7 @@ export async function renderInvoicePdf(company: Company, invoice: Invoice, items
   // Logo cũ có thể còn viền trắng rộng: cắt trước khi in để logo to đúng khung
   const co = company.logo_url ? { ...company, logo_url: await trimLogoUrl(company.logo_url) } : company
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return pdf(createElement(InvoicePdf, { company: co, invoice, items, qrDataUrl: qr }) as any).toBlob()
+  return pdf(createElement(InvoicePdf, { company: co, invoice, items, qrDataUrl: qr, dunning }) as any).toBlob()
 }
 
 export { pdfFilename } from './docname'

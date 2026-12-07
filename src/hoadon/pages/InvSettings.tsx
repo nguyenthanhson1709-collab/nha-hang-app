@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { getCounter, insertMany, listArticles, listCustomers, loadCompany, saveCompany, saveLogo, setCounter } from '../api'
 import type { Company } from '../types'
-import { todayIso } from '../money'
+import { parseNum, todayIso } from '../money'
 import { InvShell, useL } from '../ui'
 import { dropProps } from '../../lib/drop'
 import { trimToDataUrl } from '../logo'
@@ -51,13 +51,14 @@ export default function InvSettings() {
 
   const f = (k: keyof Company) => ({
     value: String(c[k] ?? ''),
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setC({ ...c, [k]: k === 'payment_days' ? Number(e.target.value) : e.target.value }),
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setC({ ...c, [k]: k === 'payment_days' || k === 'dunning_days' ? Number(e.target.value) : e.target.value }),
   })
 
   async function save() {
     setErr(''); setOk(''); setBusy(true)
     try {
-      await saveCompany(rid!, c!)
+      const fee = (v: unknown) => Math.max(0, Math.round(parseNum(String(v ?? '0')) * 100) / 100) || 0
+      await saveCompany(rid!, 'dunning_fee1' in c! ? { ...c!, dunning_fee1: fee(c!.dunning_fee1), dunning_fee2: fee(c!.dunning_fee2) } : c!)
       const n = parseInt(counter)
       if (counter !== counter0 && Number.isFinite(n) && n >= 0) { await setCounter(rid!, period, n); setCounter0(String(n)) }
       setOk(L('Đã lưu cài đặt.', 'Einstellungen gespeichert.'))
@@ -157,6 +158,11 @@ export default function InvSettings() {
         <h2 style={{ marginTop: 0 }}>{L('Hoá đơn', 'Rechnung')}</h2>
         <div className="frow">
           <div><span className="lbl">{L('Hạn thanh toán (ngày)', 'Zahlungsziel (Tage)')}</span><input type="number" min={0} {...f('payment_days')} /></div>
+          {'dunning_days' in c && <>
+            <div><span className="lbl">{L('Mahnung: hạn mới (ngày)', 'Mahnung: neue Frist (Tage)')}</span><input type="number" min={1} {...f('dunning_days')} /></div>
+            <div><span className="lbl">{L('Phí Mahnung 1 (€)', 'Mahngebühr 1. Mahnung (€)')}</span><input inputMode="decimal" {...f('dunning_fee1')} /></div>
+            <div><span className="lbl">{L('Phí Mahnung 2 (€)', 'Mahngebühr 2. Mahnung (€)')}</span><input inputMode="decimal" {...f('dunning_fee2')} /></div>
+          </>}
           <div>
             <span className="lbl">{L(`Số thứ tự cuối cùng của tháng ${period.slice(4)}/${period.slice(0, 4)}`, `Letzte Nummer im Monat ${period.slice(4)}/${period.slice(0, 4)}`)}</span>
             <input inputMode="numeric" value={counter} onChange={(e) => setCounterVal(e.target.value)} />

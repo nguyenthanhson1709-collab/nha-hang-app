@@ -87,3 +87,5 @@
 .inv .email-list { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .inv .email-row { display: flex; gap: 6px; width: 100%; }
 .inv .email-row input { flex: 1; min-width: 0; }
+.dun-btn { display: block; margin-top: 6px; padding: 4px 10px; font-size: 12.5px; border-radius: 999px; border: 1px solid #c0392b88; background: #c0392b22; color: #ff8a7a; cursor: pointer; white-space: nowrap; }
+.dun-btn:hover { background: #c0392b44; }

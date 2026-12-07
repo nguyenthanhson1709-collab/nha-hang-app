@@ -6,6 +6,7 @@ export interface Company {
   register_court?: string; register_number?: string
   bank_name: string; account_holder: string; iban: string; bic: string
   payment_days: number
+  dunning_days?: number; dunning_fee1?: number; dunning_fee2?: number
   intro_text: string; closing_text: string
   email_subject: string; email_body: string
   intro_text_en: string; closing_text_en: string
@@ -108,4 +109,17 @@ export const STATUS_LABEL: Record<'vi' | 'de', Record<InvoiceStatus, string>> = 
 export const QUOTE_STATUS_LABEL: Record<'vi' | 'de', Record<InvoiceStatus, string>> = {
   vi: { draft: 'Nháp', open: 'Đang chờ', paid: 'Đã chuyển hoá đơn', accepted: 'Đã chuyển hoá đơn', cancelled: 'Bị từ chối' },
   de: { draft: 'Entwurf', open: 'Offen', paid: 'Angenommen', accepted: 'Angenommen', cancelled: 'Abgelehnt' },
+}
+
+export interface Dunning {
+  id?: string
+  restaurant_id: string
+  invoice_id: string
+  level: 1 | 2
+  dunning_date: string
+  due_date: string
+  fee: number
+  sent_via: 'email' | 'pdf'
+  sent_to: string | null
+  created_at?: string
 }
