@@ -1,7 +1,7 @@
 // Đọc hoá đơn / Z-Bon bằng AI qua edge function nh-read. Lỗi hoặc chưa có khoá -> trả null để dùng bộ đọc miễn phí.
 import { supabase, BUCKET } from './supabase'
 import { r2 } from './format'
-import { flipNegative, repairTaxes } from './lines'
+import { flipNegative, repairTaxes, taxesBad, taxesFromLines } from './lines'
 import { shrinkImage, unlockPdf, type ParsedInvoice, type ParsedZ } from './ocr'
 
 async function toB64(b: Blob): Promise<string> {
@@ -86,6 +86,11 @@ export async function aiReadInvoice(rid: string, files: { blob: Blob; type: stri
   if (fl) Object.assign(r, fl, { is_credit: true })
   if (r.is_credit) { r.gross = Math.abs(r.gross); r.taxes = r.taxes.map((t) => ({ ...t, net: Math.abs(t.net), tax: Math.abs(t.tax), gross: Math.abs(t.gross) })) }
   r.taxes = repairTaxes(r.taxes, r.is_credit ? r.lines.map((l) => ({ ...l, total: Math.abs(Number(l.total)) })) : r.lines, r.gross)
+  // Vẫn lệch (vd. Thanh Asia in mã A/B cạnh từng dòng, AI đọc sai khối MwSt): tính thuế từ dòng hàng nếu dòng hàng khớp tổng
+  if (taxesBad(r.taxes, r.gross) || (!r.taxes.length && r.lines.length)) {
+    const fromLines = taxesFromLines(r.is_credit ? r.lines.map((l) => ({ ...l, total: Math.abs(Number(l.total)) })) : r.lines, r.gross)
+    if (fromLines?.length) r.taxes = fromLines
+  }
   return r
 }
 
