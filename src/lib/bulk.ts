@@ -9,8 +9,8 @@ import { dupKey, findDuplicate, isKbLocked, saveChildren, uploadFiles } from './
 import { categorizeLines } from './categorize'
 import { autoProblems } from './autocheck'
 
-export const MAX_PAGES = 200
-export const MAX_MB = 25
+export const MAX_PAGES = 1000 // người dùng 07.12.2026: file EC tháng > 200 trang; AI vẫn chia theo từng đoạn 20 trang
+export const MAX_MB = 100
 const CHUNK = 20 // số trang mỗi lần nhờ AI chia
 
 async function subPdf(src: PDFDocument, from: number, to: number): Promise<Blob> {
