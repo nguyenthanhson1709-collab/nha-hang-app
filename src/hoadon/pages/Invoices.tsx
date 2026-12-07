@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { listInvoices, setInvoiceStatus } from '../api'
-import type { Invoice, InvoiceStatus } from '../types'
+import { listDunnings, listInvoices, setInvoiceStatus } from '../api'
+import DunningDialog from '../DunningDialog'
+import type { Dunning, Invoice, InvoiceStatus } from '../types'
 import { supabase } from '../../lib/supabase'
 import { fmtDate, fmtEur, todayIso } from '../money'
 import { InvShell, StatusBadge, useL } from '../ui'
@@ -43,6 +44,16 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
       if (n) setRows(await listInvoices(rid!, docType))
     } catch (e) { setErr((e as Error).message) } finally { setBankBusy(false) }
   }
+
+  const [duns, setDuns] = useState<Dunning[]>([])
+  const [dunFor, setDunFor] = useState<{ inv: Invoice; level: 1 | 2; prevFee: number } | null>(null)
+  const loadDuns = () => { if (!quote) listDunnings(rid!).then(setDuns).catch(() => setDuns([])) }
+  useEffect(loadDuns, [rid, quote]) // eslint-disable-line react-hooks/exhaustive-deps
+  const dunsOf = useMemo(() => {
+    const m = new Map<string, Dunning[]>()
+    for (const d of duns) m.set(d.invoice_id, [...(m.get(d.invoice_id) ?? []), d])
+    return m
+  }, [duns])
 
   useEffect(() => {
     setLoading(true); setFilter('all')
@@ -105,7 +116,21 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
                   <td>{r.invoice_number ?? <span className="muted">—</span>}</td>
                   <td className="hide-m">{fmtDate(r.invoice_date)}</td>
                   <td>{r.customer_snapshot?.name || <span className="muted">{L('(chưa có khách)', '(ohne Kunde)')}</span>}</td>
-                  <td><StatusBadge inv={r} /></td>
+                  <td onClick={(e) => { if ((e.target as HTMLElement).closest('button')) e.stopPropagation() }}>
+                    <StatusBadge inv={r} />
+                    {!quote && (() => {
+                      const ds = dunsOf.get(r.id) ?? []
+                      const today = todayIso()
+                      const last = ds[ds.length - 1]
+                      const overdue = r.status === 'open' && !!r.due_date && r.due_date < today
+                      const next: 1 | 2 | null = !overdue ? null : !last ? 1 : last.level === 1 && last.due_date < today ? 2 : null
+                      return <>
+                        {ds.map((d) => <div key={d.level} className="muted small" style={{ marginTop: 3 }} title={`${d.sent_via === 'email' ? d.sent_to ?? '' : L('gửi bằng thư', 'per Post')}`}>
+                          📨 {d.level}. Mahnung {fmtDate(d.dunning_date)} · {L('hạn', 'Frist')} {fmtDate(d.due_date)}{Number(d.fee) ? ` · +${fmtEur(d.fee)}` : ''}</div>)}
+                        {next && <button className="dun-btn" onClick={() => setDunFor({ inv: r, level: next, prevFee: ds.reduce((a, d) => a + Number(d.fee || 0), 0) })}>📨 {L(`Gửi Mahnung ${next}`, `${next}. Mahnung senden`)}</button>}
+                      </>
+                    })()}
+                  </td>
                   <td className="n">{fmtEur(r.total_gross)}</td>
                   {!quote && <td className="n" onClick={(e) => e.stopPropagation()}>
                     {(r.status === 'open' || r.status === 'paid') && (
@@ -121,6 +146,7 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
           </table>
         </div>
       )}
+      {dunFor && <DunningDialog inv={dunFor.inv} level={dunFor.level} prevFee={dunFor.prevFee} onClose={() => setDunFor(null)} onDone={() => { setDunFor(null); loadDuns() }} />}
     </InvShell>
   )
 }
