@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { DateField } from '../components/PeriodBar'
+import { zChecks } from '../lib/zcheck'
 import { supabase, errMsg, signedUrl, type CashCount, type CashMove, type ZBon } from '../lib/supabase'
 import { canManage, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
@@ -36,6 +37,7 @@ export default function Kassenbuch() {
   const [opening, setOpening] = useState(0)
   const [locked, setLocked] = useState(false)
   const [missing, setMissing] = useState<string[]>([])
+  const [zBad, setZBad] = useState<ZBon[]>([])
   // Tổng cuối trang: Viva Wallet, Umsatz và thẻ theo Z-Bon (người dùng yêu cầu 03.12.2026)
   const [sums, setSums] = useState<{ viva: number; umsatz: number; zCard: number; nz: number } | null>(null)
   const [move, setMove] = useState<{ type: MoveType; date: string; amount: number; description: string; channel?: string } | null>(null)
@@ -86,6 +88,7 @@ export default function Kassenbuch() {
     const today = todayIso()
     setMissing(daysOfMonth(period).filter((d) => d < today && !have.has(d) && (!r.opening_date || d >= r.opening_date)))
     const zs = (zq.data || []) as ZBon[]
+    setZBad(zs.filter((z) => zChecks(z).bad).sort((a, b) => a.z_date.localeCompare(b.z_date)))
     setSums({ viva: r2((mv.data || []).filter((x) => x.channel === 'viva').reduce((a, x) => a + Number(x.amount), 0)), umsatz: r2(zs.reduce((a, z) => a + Number(z.total), 0)), zCard: r2(zs.reduce((a, z) => a + Number(z.card_pos), 0)), nz: zs.length })
     setRows(kbLines(docs, (zq.data || []) as ZBon[], (mv.data || []) as CashMove[], r, period, op, categories))
   }, [rid, period, r, categories])
@@ -186,6 +189,12 @@ export default function Kassenbuch() {
         {legacy ? <div className="alert warn">📄 {lang === 'de' ? 'Altes Kassenbuch (aus Excel übernommen), nur zur Ansicht. Das Kassenbuch in der App beginnt am' : 'Kassenbuch cũ (nhập từ Excel), chỉ xem. Kassenbuch trong app bắt đầu từ'} {dmy(r.opening_date!)}.</div>
           : locked && <div className="alert warn">🔒 {t('locked')} {monthLabel(period)} · {t('lockedHint')}</div>}
         {negative && <div className="alert err">{t('negativeBalance')}</div>}
+        {!legacy && zBad.length > 0 && (
+          <div className="alert err">
+            <b>⚠ {lang === 'de' ? 'Z-Bon mit Abweichung (Netto + MwSt ≠ Brutto oder Summe der Steuersätze ≠ Gesamt)' : 'Z-Bon lệch số (Netto + MwSt ≠ Brutto hoặc tổng các mức ≠ tổng doanh thu)'} ({zBad.length}):</b>{' '}
+            {zBad.map((z, i) => <span key={z.id}>{i > 0 && ' · '}<Link to={`/r/${rid}/z/${z.id}`}>{dmy(z.z_date)}</Link></span>)}
+          </div>
+        )}
         {missing.length > 0 && (
           <div className="alert warn">
             <b>{t('missingZbon')} ({missing.length}):</b> {missing.map((d) => d.slice(8) + '.').join(' ')}{' '}

@@ -10,6 +10,7 @@ import { lockedPeriods } from '../lib/data'
 import type { ParsedZ } from '../lib/ocr'
 import { Money, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { PdfPreview } from '../components/PdfPreview'
+import { zChecks } from '../lib/zcheck'
 
 type Z = Omit<ZBon, 'id' | 'restaurant_id' | 'period' | 'cash_revenue' | 'created_by' | 'created_at'>
 
@@ -57,10 +58,7 @@ export default function ZbonReview() {
   const cardRev = z.card_terminal == null ? z.card_pos : r2(z.card_terminal - z.tip_card)
   const cashRev = r2(z.total - cardRev - (z.transfer_pos || 0))
   const diff = z.card_terminal == null ? 0 : r2(z.card_pos - cardRev)
-  const bad7 = Math.abs(z.net7 + z.tax7 - z.gross7) > 0.02
-  const bad19 = Math.abs(z.net19 + z.tax19 - z.gross19) > 0.02
-  const badTotal = Math.abs(z.gross7 + z.gross19 - z.total) > 0.02
-  const badPay = Math.abs(z.cash_pos + z.card_pos + (z.transfer_pos || 0) - z.total) > 0.02
+  const { bad7, bad19, badTotal, badPay } = zChecks(z)
   const readOnly = locked
 
   async function save() {
