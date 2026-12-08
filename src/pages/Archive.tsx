@@ -4,7 +4,8 @@ import { dropProps } from '../lib/drop'
 import { supabase, errMsg, type Doc, type PayMethod, type ZBon } from '../lib/supabase'
 import { canManage, catName, useApp, useRole } from '../lib/app'
 import { useLang, useT } from '../lib/i18n'
-import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
+import { dmy, eur, monthLabel, monthRange, parseNum, thisMonth } from '../lib/format'
+import { DateField } from '../components/PeriodBar'
 import { fillFromMemory } from '../lib/categorize'
 import { jobEnd, jobItem, jobNote, jobStart, jobText } from '../lib/jobs'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
@@ -48,7 +49,12 @@ export default function Archive() {
   const [extra, setExtra] = useState<ExtraBeleg[]>([])
   const [locked, setLocked] = useState(false)
   const [unitBusy, setUnitBusy] = useState('')
-  const [q] = useState('')
+  // Tìm nhanh hoá đơn (người dùng 08.12.2026): số HĐ / nhà cung cấp / tên hàng, số tiền, khoảng ngày, mọi tháng
+  const [q, setQ] = useState('')
+  const [qAmt, setQAmt] = useState('')
+  const [qFrom, setQFrom] = useState<string | null>(null)
+  const [qTo, setQTo] = useState<string | null>(null)
+  const [searching, setSearching] = useState(false)
   const [found, setFound] = useState<Doc[] | null>(null)
   const [fPay, setFPay] = useState(''); const [fRate, setFRate] = useState(''); const [fCat, setFCat] = useState(''); const [fSup, setFSup] = useState('')
   const [busy, setBusy] = useState('')
@@ -111,18 +117,32 @@ export default function Archive() {
       setExtra((data || []).filter((x) => x.files?.length).map((x) => ({ date: x.move_date, name: x.description || (x.type === 'sonstige_einnahme' ? 'Sonstige Einnahme' : 'Sonstige Ausgabe'), files: x.files }))))
   }, [rid, period, m, tick])
 
+  const qActive = q.trim().length >= 2 || parseNum(qAmt) > 0 || !!qFrom || !!qTo
   useEffect(() => {
-    if (q.trim().length < 2) { setFound(null); return }
+    if (!qActive) { setFound(null); return }
     const id = setTimeout(async () => {
-      const { data: ls } = await supabase.from('nh_document_lines').select('document_id').ilike('name', `%${q.trim()}%`).limit(300)
-      const ids = [...new Set((ls || []).map((x) => x.document_id))]
-      let qq = supabase.from('nh_documents').select(DOC_SELECT).eq('restaurant_id', rid!).order('doc_date', { ascending: false }).limit(200)
-      qq = ids.length ? qq.or(`id.in.(${ids.join(',')}),supplier.ilike.%${q.trim().replace(/[,()]/g, ' ')}%`) : qq.ilike('supplier', `%${q.trim()}%`)
-      const { data } = await qq
-      setFound((data || []) as Doc[])
-    }, 350)
+      setSearching(true)
+      try {
+        const text = q.trim().replace(/[,()%*]/g, ' ').trim()
+        const amt = parseNum(qAmt)
+        let qq = supabase.from('nh_documents').select(DOC_SELECT).eq('restaurant_id', rid!).order('doc_date', { ascending: false }).limit(300)
+        if (qFrom) qq = qq.gte('doc_date', qFrom)
+        if (qTo) qq = qq.lte('doc_date', qTo)
+        if (amt > 0) qq = qq.gte('gross', amt - 0.05).lte('gross', amt + 0.05)
+        if (text.length >= 2) {
+          const { data: ls } = await supabase.from('nh_document_lines').select('document_id').ilike('name', `%${text}%`).limit(300)
+          const ids = [...new Set((ls || []).map((x) => x.document_id))]
+          const conds = [`supplier.ilike.%${text}%`, `invoice_no.ilike.%${text.replace(/\s+/g, '%')}%`, ...(ids.length ? [`id.in.(${ids.join(',')})`] : [])]
+          qq = qq.or(conds.join(','))
+        }
+        const { data, error } = await qq
+        if (error) throw error
+        setFound((data || []) as Doc[])
+      } catch (e) { toast(errMsg(e)) } finally { setSearching(false) }
+    }, 400)
     return () => clearTimeout(id)
-  }, [q, rid])
+  }, [q, qAmt, qFrom, qTo, rid]) // eslint-disable-line
+  const clearSearch = () => { setQ(''); setQAmt(''); setQFrom(null); setQTo(null) }
 
   const subs = categories.filter((c) => c.parent_id)
   const suppliers = useMemo(() => [...new Set(docs.map((d) => d.supplier).filter(Boolean))].sort() as string[], [docs])
@@ -320,6 +340,23 @@ export default function Archive() {
     <>
       <Top title={up ? t('uploadedIn') : folder ? LABEL[folder] : t('archive')} sub={r.name} back={folder || up ? `/r/${rid}/archive?m=${period}` : `/r/${rid}`} />
       <div className="page">
+        {m && !folder && !up && (
+          <details className="card" style={{ marginBottom: 12 }} open={qActive || undefined}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>🔎 {lang === 'de' ? 'Beleg schnell suchen' : 'Tìm hoá đơn nhanh'}</summary>
+            <div style={{ marginTop: 10 }}>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={lang === 'de' ? 'Rechnungsnr., Lieferant oder Artikel' : 'Số hoá đơn, nhà cung cấp hoặc tên hàng'} />
+              <div className="grid3" style={{ marginTop: 8, alignItems: 'end' }}>
+                <label className="f"><span>{lang === 'de' ? 'Betrag (€)' : 'Số tiền (€)'}</span><input inputMode="decimal" value={qAmt} onChange={(e) => setQAmt(e.target.value)} placeholder="0,00" /></label>
+                <label className="f"><span>{lang === 'de' ? 'Von' : 'Từ ngày'}</span><DateField value={qFrom} onChange={setQFrom} allowEmpty /></label>
+                <label className="f"><span>{lang === 'de' ? 'Bis' : 'Đến ngày'}</span><DateField value={qTo} onChange={setQTo} allowEmpty /></label>
+              </div>
+              {qActive && <div className="row between small" style={{ marginTop: 8 }}>
+                <span className="muted">{searching ? '…' : `${found?.length ?? 0}${(found?.length ?? 0) >= 300 ? '+' : ''} ${lang === 'de' ? 'Treffer (alle Monate)' : 'kết quả (mọi tháng)'}`}</span>
+                <button className="ghost small" onClick={clearSearch}>✕ {lang === 'de' ? 'Suche löschen' : 'Xoá tìm'}</button>
+              </div>}
+            </div>
+          </details>
+        )}
         {!found && (
           <>
             <MonthBar value={period} onChange={setPeriod} />
