@@ -8,7 +8,7 @@ import { dmy, eur, monthLabel, monthRange, thisMonth } from '../lib/format'
 import { fillFromMemory } from '../lib/categorize'
 import { jobEnd, jobItem, jobNote, jobStart, jobText } from '../lib/jobs'
 import { DOC_SELECT, deleteDoc, docsInRange, folderParts, dupKey, lockedPeriods, supplierKey } from '../lib/data'
-import { download, filesPdf, folderFiles, folderPdf, scansPdf, uploadedPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
+import { download, filesPdf, folderFiles, folderPdf, scansZip, uploadedPdf, type ExtraBeleg, type Folder } from '../lib/pdf'
 import PdfSheet from '../components/PdfSheet'
 import { PayTag, Top, toast, useRestaurant } from '../components/ui'
 import { MonthBar } from '../components/MonthBar'
@@ -218,10 +218,13 @@ export default function Archive() {
     try { download(await folderPdf(f, docs, f === 'Rechnungsausgang' ? zbons : [], r!, period, categories, setBusy, false), `${safe}_${period}_${f}.pdf`) } catch (e) { fail(e) }
     setBusy('')
   }
-  // Tải file gốc: PDF gồm các bản scan
+  // Tải file gốc: ZIP, mỗi hoá đơn / Z-Bon một PDF
   async function scans(f: Folder) {
     setBusy('PDF…')
-    try { const b = await scansPdf(f, docs, zbons, setBusy, extra, f === 'Rechnungsausgang' ? zrep.map((x) => x.files || []) : []); if (b) download(b, `${safe}_${period}_${f}_Original.pdf`); else toast(t('noData')) } catch (e) { fail(e) }
+    try {
+      const items = [...folderFiles(f, docs, zbons, extra), ...(f === 'Rechnungsausgang' ? zrep.map((x) => ({ date: x.date_to || period, name: 'Z-Gesamtbericht', files: x.files || [] })) : [])]
+      const b = await scansZip(items, setBusy); if (b) download(b, `${safe}_${period}_${f}_Original.zip`); else toast(t('noData'))
+    } catch (e) { fail(e) }
     setBusy('')
   }
   // "Đã tải lên": Lưu PDF (danh sách + nội dung đã đọc) và Lưu file gốc, theo thứ tự đang hiển thị
@@ -233,7 +236,7 @@ export default function Archive() {
   }
   async function upScans() {
     setBusy('PDF…')
-    try { const b = await filesPdf(upOrdered().flatMap((d) => d.files || [])); if (b) download(b, `${safe}_${period}_Hochgeladen_Original.pdf`); else toast(t('noData')) } catch (e) { fail(e) }
+    try { const b = await scansZip(upOrdered().map((d) => ({ date: d.doc_date, name: d.supplier || 'Beleg', files: d.files || [] })), setBusy); if (b) download(b, `${safe}_${period}_Hochgeladen_Original.zip`); else toast(t('noData')) } catch (e) { fail(e) }
     setBusy('')
   }
   // Tải dữ liệu lên: 1 file PDF chứa nhiều hoá đơn

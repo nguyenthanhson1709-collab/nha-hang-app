@@ -216,6 +216,29 @@ export async function scansPdf(folder: Folder, docs: Doc[], zbons: ZBon[], onPro
   return first ? null : pdf.output('blob')
 }
 
+/** File gốc dạng ZIP: mỗi hoá đơn / Z-Bon một file PDF riêng (người dùng 08.12.2026).
+ *  Hoá đơn chỉ có 1 file PDF thì giữ nguyên bản gốc; ảnh (nhiều trang) gộp thành 1 PDF. */
+export async function scansZip(items: { date: string; name: string; files: string[] }[], onProgress?: (s: string) => void): Promise<Blob | null> {
+  const { default: JSZip } = await import('jszip')
+  const zip = new JSZip()
+  const used = new Set<string>()
+  let n = 0, added = 0
+  for (const it of items) {
+    n++; onProgress?.(`ZIP ${n}/${items.length}`)
+    const files = (it.files || []).filter((f) => !/\.xml$/i.test(f))
+    if (!files.length) continue
+    let b: Blob | null = null
+    if (files.length === 1 && /\.pdf$/i.test(files[0])) b = await downloadFile(files[0])
+    if (!b) b = await filesPdf(files)
+    if (!b) continue
+    const safe = (it.name || 'Beleg').replace(/[^\wÄÖÜäöüß-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'Beleg'
+    let name = `${it.date}_${safe}.pdf`, k = 2
+    while (used.has(name)) name = `${it.date}_${safe}_${k++}.pdf`
+    used.add(name); zip.file(name, b); added++
+  }
+  return added ? zip.generateAsync({ type: 'blob' }) : null
+}
+
 /** Thêm file gốc vào ZIP: thư mục/ngày_tên_số.đuôi */
 export async function addOriginals(zip: { file: (name: string, data: Blob) => unknown }, dir: string, folder: Folder, docs: Doc[], zbons: ZBon[], onProgress?: (s: string) => void, extra: ExtraBeleg[] = []) {
   const items = folderFiles(folder, docs, zbons, extra)
