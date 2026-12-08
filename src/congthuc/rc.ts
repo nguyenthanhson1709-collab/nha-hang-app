@@ -2,7 +2,7 @@
 
 export type Status = 'active' | 'testing' | 'stopped'
 export type BaseUnit = 'g' | 'ml' | 'pcs'
-export type ItemUnit = 'g' | 'kg' | 'ml' | 'l' | 'pcs' | 'portion'
+export type ItemUnit = 'g' | 'kg' | 'mg' | 'ml' | 'l' | 'cl' | 'tsp' | 'tbsp' | 'cup' | 'pinch' | 'pcs' | 'clove' | 'slice' | 'bunch' | 'pack' | 'can' | 'bottle' | 'portion'
 
 export interface Concept {
   id: string; name: string; description: string | null; cover: string | null
@@ -52,18 +52,29 @@ export const STATUS: Record<Status, { vi: string; de: string }> = {
   stopped: { vi: 'Ngừng bán', de: 'Eingestellt' },
 }
 export const UNIT_LABEL: Record<ItemUnit, { vi: string; de: string }> = {
-  g: { vi: 'g', de: 'g' }, kg: { vi: 'kg', de: 'kg' }, ml: { vi: 'ml', de: 'ml' }, l: { vi: 'l', de: 'l' },
-  pcs: { vi: 'cái', de: 'Stk.' }, portion: { vi: 'phần', de: 'Port.' },
+  g: { vi: 'g', de: 'g' }, kg: { vi: 'kg', de: 'kg' }, mg: { vi: 'mg', de: 'mg' },
+  ml: { vi: 'ml', de: 'ml' }, l: { vi: 'l', de: 'l' }, cl: { vi: 'cl', de: 'cl' },
+  tsp: { vi: 'muỗng cf', de: 'TL' }, tbsp: { vi: 'muỗng canh', de: 'EL' }, cup: { vi: 'cốc', de: 'Tasse' },
+  pinch: { vi: 'nhúm', de: 'Prise' },
+  pcs: { vi: 'cái', de: 'Stk.' }, clove: { vi: 'tép', de: 'Zehe' }, slice: { vi: 'lát', de: 'Scheibe' }, bunch: { vi: 'bó', de: 'Bund' },
+  pack: { vi: 'gói', de: 'Pck.' }, can: { vi: 'lon/hộp', de: 'Dose' }, bottle: { vi: 'chai', de: 'Fl.' },
+  portion: { vi: 'phần', de: 'Port.' },
 }
 export const BASE_PRICE_LABEL: Record<BaseUnit, { vi: string; de: string }> = {
   g: { vi: '€/kg', de: '€/kg' }, ml: { vi: '€/l', de: '€/l' }, pcs: { vi: '€/cái', de: '€/Stk.' },
 }
 
 /** Đổi lượng về đơn vị gốc (g, ml, cái). 'portion' giữ nguyên. */
+// Đơn vị thêm (người dùng 08.12.2026): muỗng, nhúm… quy ra g/ml; tép, lát, bó, gói… tính như cái (giá theo €/cái)
+const TO_BASE: Partial<Record<ItemUnit, [number, BaseUnit]>> = {
+  kg: [1000, 'g'], mg: [0.001, 'g'], pinch: [0.5, 'g'],
+  l: [1000, 'ml'], cl: [10, 'ml'], tsp: [5, 'ml'], tbsp: [15, 'ml'], cup: [240, 'ml'],
+  clove: [1, 'pcs'], slice: [1, 'pcs'], bunch: [1, 'pcs'], pack: [1, 'pcs'], can: [1, 'pcs'], bottle: [1, 'pcs'],
+}
 export function toBase(qty: number, unit: ItemUnit): { q: number; u: BaseUnit | 'portion' } {
-  if (unit === 'kg') return { q: qty * 1000, u: 'g' }
-  if (unit === 'l') return { q: qty * 1000, u: 'ml' }
-  return { q: qty, u: unit }
+  const c = TO_BASE[unit]
+  if (c) return { q: qty * c[0], u: c[1] }
+  return { q: qty, u: unit as BaseUnit | 'portion' }
 }
 /** g và ml coi như tương đương (1 ml ≈ 1 g) để công thức ghi kiểu nào cũng tính được */
 const sameFamily = (a: string, b: string) => a === b || (a !== 'pcs' && b !== 'pcs' && a !== 'portion' && b !== 'portion')
