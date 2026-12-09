@@ -126,8 +126,8 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
                       const next: 1 | 2 | null = !overdue ? null : !last ? 1 : last.level === 1 && last.due_date < today ? 2 : null
                       return <>
                         {ds.map((d) => <div key={d.level} className="muted small" style={{ marginTop: 3 }} title={`${d.sent_via === 'email' ? d.sent_to ?? '' : L('gửi bằng thư', 'per Post')}`}>
-                          📨 {d.level}. Mahnung {fmtDate(d.dunning_date)} · {L('hạn', 'Frist')} {fmtDate(d.due_date)}{Number(d.fee) ? ` · +${fmtEur(d.fee)}` : ''}</div>)}
-                        {next && <button className="dun-btn" onClick={() => setDunFor({ inv: r, level: next, prevFee: ds.reduce((a, d) => a + Number(d.fee || 0), 0) })}>📨 {L(`Gửi Mahnung ${next}`, `${next}. Mahnung senden`)}</button>}
+                          📨 {d.level === 1 ? 'Zahlungserinnerung' : 'Mahnung'} {fmtDate(d.dunning_date)} · {L('hạn', 'Frist')} {fmtDate(d.due_date)}{Number(d.fee) ? ` · +${fmtEur(d.fee)}` : ''}</div>)}
+                        {next && <button className="dun-btn" onClick={() => setDunFor({ inv: r, level: next, prevFee: ds.reduce((a, d) => a + Number(d.fee || 0), 0) })}>📨 {next === 1 ? L('Gửi Zahlungserinnerung', 'Zahlungserinnerung senden') : L('Gửi Mahnung', 'Mahnung senden')}</button>}
                       </>
                     })()}
                   </td>

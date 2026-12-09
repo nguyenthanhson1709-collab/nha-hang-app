@@ -159,9 +159,9 @@ export default function InvSettings() {
         <div className="frow">
           <div><span className="lbl">{L('Hạn thanh toán (ngày)', 'Zahlungsziel (Tage)')}</span><input type="number" min={0} {...f('payment_days')} /></div>
           {'dunning_days' in c && <>
-            <div><span className="lbl">{L('Mahnung: hạn mới (ngày)', 'Mahnung: neue Frist (Tage)')}</span><input type="number" min={1} {...f('dunning_days')} /></div>
-            <div><span className="lbl">{L('Phí Mahnung 1 (€)', 'Mahngebühr 1. Mahnung (€)')}</span><input inputMode="decimal" {...f('dunning_fee1')} /></div>
-            <div><span className="lbl">{L('Phí Mahnung 2 (€)', 'Mahngebühr 2. Mahnung (€)')}</span><input inputMode="decimal" {...f('dunning_fee2')} /></div>
+            <div><span className="lbl">{L('Zahlungserinnerung / Mahnung: hạn mới (ngày)', 'Zahlungserinnerung / Mahnung: neue Frist (Tage)')}</span><input type="number" min={1} {...f('dunning_days')} /></div>
+            <div><span className="lbl">{L('Phí Zahlungserinnerung (€)', 'Gebühr Zahlungserinnerung (€)')}</span><input inputMode="decimal" {...f('dunning_fee1')} /></div>
+            <div><span className="lbl">{L('Phí Mahnung (€)', 'Mahngebühr Mahnung (€)')}</span><input inputMode="decimal" {...f('dunning_fee2')} /></div>
           </>}
           <div>
             <span className="lbl">{L(`Số thứ tự cuối cùng của tháng ${period.slice(4)}/${period.slice(0, 4)}`, `Letzte Nummer im Monat ${period.slice(4)}/${period.slice(0, 4)}`)}</span>
