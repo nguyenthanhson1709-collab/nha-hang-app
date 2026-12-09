@@ -44,7 +44,7 @@ export default function DunningDialog({ inv, level, prevFee = 0, onClose, onDone
     setMail((m) => m && { ...m, subject: t.dunSubject(level, nr), body: t.dunBody(level, nr, fmtEur(open), fmtDate(due), company.name) })
   }, [company, due, open, edited]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const filename = `${inv.language === 'en' ? (level === 1 ? 'Reminder' : 'Reminder2') : `${level}.Mahnung`}_${nr}.pdf`
+  const filename = `${inv.language === 'en' ? (level === 1 ? 'Reminder' : 'Reminder2') : (level === 1 ? 'Zahlungserinnerung' : 'Mahnung')}_${nr}.pdf`
   async function render() {
     const { renderInvoicePdf } = await pdfLib()
     return renderInvoicePdf(company!, inv, items!, { level, date, dueDate: due, fee: allFees })
@@ -78,7 +78,7 @@ export default function DunningDialog({ inv, level, prevFee = 0, onClose, onDone
   return (
     <div className="inv-modal-bg" onClick={() => !busy && onClose()}>
       <div className="inv-modal" onClick={(e) => e.stopPropagation()}>
-        <h2>{level}. Mahnung · {nr}</h2>
+        <h2>{level === 1 ? 'Zahlungserinnerung' : 'Mahnung'} · {nr}</h2>
         <p className="muted small" style={{ marginTop: -6 }}>
           {inv.customer_snapshot?.name} · {L('hoá đơn', 'Rechnung')} {fmtDate(inv.invoice_date)} · {L('quá hạn từ', 'fällig seit')} {fmtDate(inv.due_date)} · {fmtEur(inv.total_gross)}
         </p>
@@ -87,9 +87,9 @@ export default function DunningDialog({ inv, level, prevFee = 0, onClose, onDone
           <div className="frow">
             <div><span className="lbl">{L('Hạn trả mới', 'Neue Frist')}</span>
               <input type="date" value={due} min={date} onChange={(e) => { setDue(e.target.value); setPreview(null) }} /></div>
-            <div><span className="lbl">{L('Phí Mahnung (€)', 'Mahngebühr (€)')}</span>
+            <div><span className="lbl">{level === 1 ? L('Phí nhắc (€)', 'Gebühr (€)') : L('Phí Mahnung (€)', 'Mahngebühr (€)')}</span>
               <input inputMode="decimal" value={fee} onChange={(e) => { setFee(e.target.value); setPreview(null) }} />
-              {prevFee > 0 && <span className="muted small">+ {fmtEur(prevFee)} {L('phí lần 1', 'aus 1. Mahnung')}</span>}</div>
+              {prevFee > 0 && <span className="muted small">+ {fmtEur(prevFee)} {L('phí Zahlungserinnerung', 'aus Zahlungserinnerung')}</span>}</div>
             <div><span className="lbl">{L('Còn phải trả', 'Offener Betrag')}</span><div style={{ padding: '10px 0', fontWeight: 700 }}>{fmtEur(open)}</div></div>
           </div>
           <div className="mt"><span className="lbl">{L('Gửi tới', 'An')}</span>
@@ -102,7 +102,7 @@ export default function DunningDialog({ inv, level, prevFee = 0, onClose, onDone
           <div className="toolbar" style={{ justifyContent: 'flex-end', marginBottom: 0, flexWrap: 'wrap' }}>
             <button onClick={onClose} disabled={busy}>{L('Thôi', 'Abbrechen')}</button>
             <button onClick={showPdf} disabled={busy}>{L('Xem PDF', 'PDF ansehen')}</button>
-            <button onClick={downloadAndSave} disabled={busy} title={L('Tải PDF để gửi bằng thư, và ghi nhận đã nhắc', 'PDF für den Postversand herunterladen und Mahnung speichern')}>{L('Tải PDF (gửi thư)', 'PDF (Post)')}</button>
+            <button onClick={downloadAndSave} disabled={busy} title={L('Tải PDF để gửi bằng thư, và ghi nhận đã nhắc', `PDF für den Postversand herunterladen und ${level === 1 ? 'Zahlungserinnerung' : 'Mahnung'} speichern`)}>{L('Tải PDF (gửi thư)', 'PDF (Post)')}</button>
             <button className="primary" onClick={send} disabled={busy}>{busy ? '…' : L('Gửi email', 'Per E-Mail senden')}</button>
           </div>
         </>}

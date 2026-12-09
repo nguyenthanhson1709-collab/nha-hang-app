@@ -18,7 +18,7 @@ const de = {
   quoteClosing: 'Dieses Angebot ist gültig bis {gueltig}. Wir freuen uns auf Ihren Auftrag.\nMit freundlichen Grüßen\n{firma}',
   quoteSubject: 'Angebot {nummer}',
   quoteBody: 'Sehr geehrte Damen und Herren,\n\nanbei erhalten Sie unser Angebot {nummer} über {betrag}.\n\nMit freundlichen Grüßen\n{firma}',
-  dunTitle: (l: number): string => `${l}. Mahnung`, dunDate: 'Datum', dunDueSince: 'Fällig seit', dunNewDue: 'Zahlbar bis',
+  dunTitle: (l: number): string => (l === 1 ? 'Zahlungserinnerung' : 'Mahnung'), dunDate: 'Datum', dunDueSince: 'Fällig seit', dunNewDue: 'Zahlbar bis',
   dunInvoice: (nr: string, d: string) => `Rechnung ${nr} vom ${d}`, dunDueOn: (d: string) => `fällig am ${d}`,
   dunHello: 'Sehr geehrte Damen und Herren,', dunInvAmount: 'Rechnungsbetrag', dunFee: 'Mahngebühr', dunOpen: 'Offener Betrag', dunRef: 'Mahnung',
   dunIntro: (l: number): string => l === 1
@@ -28,8 +28,8 @@ const de = {
     ? `Wir bitten Sie, den offenen Betrag bis zum ${due} auf unser unten genanntes Konto zu überweisen. Sollten Sie die Zahlung bereits veranlasst haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.`
     : `Wir fordern Sie auf, den offenen Betrag bis spätestens ${due} zu überweisen. Sollte die Zahlung bis dahin nicht eingehen, behalten wir uns weitere Schritte vor. Sollten Sie die Zahlung bereits veranlasst haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.`)
     + `\n\nMit freundlichen Grüßen\n${firma}`,
-  dunSubject: (l: number, nr: string) => `${l}. Mahnung zur Rechnung ${nr}`,
-  dunBody: (l: number, nr: string, amount: string, due: string, firma: string) => `Sehr geehrte Damen und Herren,\n\n${l === 1 ? 'für unsere Rechnung' : 'trotz unserer Zahlungserinnerung ist für unsere Rechnung'} ${nr} ${l === 1 ? 'konnten wir bisher keinen Zahlungseingang feststellen' : 'bisher keine Zahlung eingegangen'}. Anbei erhalten Sie die ${l}. Mahnung. Bitte überweisen Sie den offenen Betrag von ${amount} bis zum ${due}.\n\nSollten Sie die Zahlung bereits veranlasst haben, betrachten Sie diese E-Mail bitte als gegenstandslos.\n\nMit freundlichen Grüßen\n${firma}`,
+  dunSubject: (l: number, nr: string) => `${l === 1 ? 'Zahlungserinnerung' : 'Mahnung'} zur Rechnung ${nr}`,
+  dunBody: (l: number, nr: string, amount: string, due: string, firma: string) => `Sehr geehrte Damen und Herren,\n\n${l === 1 ? 'für unsere Rechnung' : 'trotz unserer Zahlungserinnerung ist für unsere Rechnung'} ${nr} ${l === 1 ? 'konnten wir bisher keinen Zahlungseingang feststellen' : 'bisher keine Zahlung eingegangen'}. Anbei erhalten Sie unsere ${l === 1 ? 'Zahlungserinnerung' : 'Mahnung'}. Bitte überweisen Sie den offenen Betrag von ${amount} bis zum ${due}.\n\nSollten Sie die Zahlung bereits veranlasst haben, betrachten Sie diese E-Mail bitte als gegenstandslos.\n\nMit freundlichen Grüßen\n${firma}`,
   delivery: { delivery_date: 'Lieferdatum', delivery_period: 'Lieferzeitraum', service_date: 'Leistungsdatum', service_period: 'Leistungszeitraum', none: '' } as Record<DeliveryType, string>,
 }
 const en: typeof de = {
