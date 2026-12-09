@@ -1720,7 +1720,7 @@ function renderBook(){
   const day=S.bookings.filter(b=>b.date===ui.bookDate).sort((a,b)=>a.time.localeCompare(b.time));
   const act=day.filter(b=>ACTIVE.includes(b.status)||b.status==="done");
   const pax=l=>l.reduce((s,b)=>s+b.party,0);
-  const stats=[[t("sBookings"),act.length],[t("sGuests"),pax(act)],[PL({de:"Bis 17 Uhr",en:"Before 5 pm",vi:"Trước 17h"}),pax(act.filter(b=>b.time<"17:00"))],[PL({de:"Ab 17 Uhr",en:"From 5 pm",vi:"Từ 17h"}),pax(act.filter(b=>b.time>="17:00"))],...(S.settings.autoConfirm?[]:[[t("sPending"),day.filter(b=>b.status==="pending").length]])];
+  const stats=[[t("sBookings"),act.length],[t("sGuests")+" "+PL({de:"(offen/gesamt)",en:"(to come/total)",vi:"(chưa đến/tổng)"}),act.filter(b=>b.status==="pending"||b.status==="confirmed").reduce((s,b)=>s+b.party,0)+"/"+act.reduce((s,b)=>s+b.party,0)],[PL({de:"Bis 17 Uhr",en:"Before 5 pm",vi:"Trước 17h"}),pax(act.filter(b=>b.time<"17:00"))],[PL({de:"Ab 17 Uhr",en:"From 5 pm",vi:"Từ 17h"}),pax(act.filter(b=>b.time>="17:00"))],...(S.settings.autoConfirm?[]:[[t("sPending"),day.filter(b=>b.status==="pending").length]])];
   const fl=["all",...(S.settings.autoConfirm?[]:["pending"]),...(S.bookings.some(b=>b.date===ui.bookDate&&b.status==="rejected")?["rejected"]:[]),"confirmed","seated","noshow",...(isOwner()?["cancelled"]:[])];
   if(!fl.includes(ui.filter))ui.filter="all";
   const shown=ui.filter==="all"?day.filter(b=>b.status!=="cancelled"):day.filter(b=>b.status===ui.filter);
