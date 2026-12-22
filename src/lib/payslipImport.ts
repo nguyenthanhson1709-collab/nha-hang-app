@@ -60,7 +60,7 @@ export async function readPayslips(files: File[]): Promise<Slip[]> {
   return out.sort((a, b) => a.p.period.localeCompare(b.p.period))
 }
 
-export type SlipResult = { file: string; period: string; name: string; pnr: string; status: 'saved' | 'exists' | 'nomatch' | 'error'; employee?: string; msg?: string }
+export type SlipResult = { file: string; period: string; name: string; pnr: string; status: 'saved' | 'exists' | 'nomatch' | 'error'; eid?: string; slip?: Slip; employee?: string; msg?: string }
 
 /** Tải bảng lương hằng tháng: mỗi phiếu tự gắn vào đúng nhân viên (theo Personal-Nr., không có thì theo họ tên).
  *  Phiếu đã có (cùng nhân viên + cùng tháng) thì bỏ qua. */
@@ -77,8 +77,9 @@ export async function importMonthlyPayslips(
   const num = (s: string | null | undefined) => (s && /^\d+$/.test(s) ? Number(s) : null)
   const byPnr = new Map(employees.filter((e) => num(e.personnel_no) != null).map((e) => [num(e.personnel_no)!, e]))
   const byName = new Map(employees.map((e) => [nameKey(`${e.first_name} ${e.last_name}`), e]))
-  const { data: have } = await supabase.from('nh_employee_docs').select('employee_id, period').eq('restaurant_id', rid).eq('kind', 'payslip')
-  const seen = new Set((have || []).map((d) => `${d.employee_id}|${d.period}`))
+  const { data: have } = await supabase.from('nh_employee_docs').select('employee_id, period, title').eq('restaurant_id', rid).eq('kind', 'payslip')
+  // Quittung lương tiền mặt cũng lưu kind 'payslip' nhưng không phải bảng lương
+  const seen = new Set((have || []).filter((d) => !/^Quittung/i.test(d.title || '')).map((d) => `${d.employee_id}|${d.period}`))
   const out: SlipResult[] = []
   let i = 0
   for (const s of slips) {
@@ -88,13 +89,13 @@ export async function importMonthlyPayslips(
     if (!e) { out.push({ ...base, status: 'nomatch' }); continue }
     const who = [e.last_name, e.first_name].filter(Boolean).join(', ')
     const key = `${e.id}|${s.p.period}`
-    if (seen.has(key)) { out.push({ ...base, status: 'exists', employee: who }); continue }
+    if (seen.has(key)) { out.push({ ...base, status: 'exists', eid: e.id, slip: s, employee: who }); continue }
     try {
       const path = await uploadHrFile(rid, e.id, s.blob, `Lohnabrechnung_${s.p.period}.pdf`)
       const { error } = await supabase.from('nh_employee_docs').insert({ restaurant_id: rid, employee_id: e.id, kind: 'payslip', title: `Lohnabrechnung_${s.p.period}.pdf`, period: s.p.period, path })
       if (error) throw error
       seen.add(key)
-      out.push({ ...base, status: 'saved', employee: who })
+      out.push({ ...base, status: 'saved', eid: e.id, slip: s, employee: who })
     } catch (x) { out.push({ ...base, status: 'error', employee: who, msg: x instanceof Error ? x.message : String(x) }) }
   }
   onProgress?.(slips.length, slips.length)

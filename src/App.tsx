@@ -25,6 +25,7 @@ import RestaurantSettings from './pages/RestaurantSettings'
 import Staff from './pages/Staff'
 import HrHub from './pages/HrHub'
 import WageReceipts from './pages/WageReceipts'
+import SalaryTransfer from './pages/SalaryTransfer'
 import Viva from './pages/Viva'
 import Bank, { BankCallback } from './pages/Bank'
 import EmployeePage from './pages/Employee'
@@ -65,7 +66,7 @@ function HomeNav({ start }: { start: string }) {
   const path = useLocation().pathname
   const m = path.match(/^\/r\/([^/]+)/)
   // Hồ sơ nhân viên trên điện thoại: ẩn logo để không che nội dung (người dùng yêu cầu 26/11/2026)
-  return <BottomNav to={m ? `/r/${m[1]}` : start} hideMobile={/^\/r\/[^/]+\/hr\/(?!list$)[^/]+$/.test(path)} />
+  return <BottomNav to={m ? `/r/${m[1]}` : start} hideMobile={/^\/r\/[^/]+\/hr\/(?!(?:list|quittung|transfer)$)[^/]+$/.test(path)} />
 }
 
 function RestLayout({ children }: { children: React.ReactNode }) {
@@ -126,6 +127,7 @@ function Shell({ session }: { session: Session }) {
           <Route path="/r/:rid/plan" element={<RestLayout><Plan /></RestLayout>} />
           <Route path="/r/:rid/hr" element={<RestLayout><HrHub /></RestLayout>} />
           <Route path="/r/:rid/hr/quittung" element={<RestLayout><WageReceipts /></RestLayout>} />
+          <Route path="/r/:rid/hr/transfer" element={<RestLayout><SalaryTransfer /></RestLayout>} />
           <Route path="/r/:rid/hr/list" element={<RestLayout><Staff /></RestLayout>} />
           <Route path="/r/:rid/hr/:eid" element={<RestLayout><EmployeePage /></RestLayout>} />
           <Route path="/r/:rid/inv" element={<RestLayout><Invoices key="i" /></RestLayout>} />

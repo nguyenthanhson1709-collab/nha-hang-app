@@ -8,7 +8,7 @@ import { LangSwitch } from '../components/LangSwitch'
 import { Lucide } from './Home'
 import { isActive, type Employee } from '../lib/hr'
 
-/** Trang Nhân sự: hai ô riêng, Nhân viên (danh sách hồ sơ) và Xếp lịch */
+/** Trang Nhân sự: Nhân viên (danh sách hồ sơ), Xếp lịch, Quittung lương tiền mặt, Chuyển lương (chỉ chủ) */
 export default function HrHub() {
   const { rid } = useParams()
   const nav = useNavigate()
@@ -31,6 +31,7 @@ export default function HrHub() {
     { icon: 'people', label: T('Nhân viên', 'Mitarbeiter'), desc: n != null ? T(`${n} đang làm · hồ sơ, hợp đồng, bảng lương`, `${n} aktiv · Akten, Verträge, Lohnabrechnungen`) : T('Hồ sơ, hợp đồng, bảng lương', 'Akten, Verträge, Lohnabrechnungen'), to: `/r/${rid}/hr/list` },
     { icon: 'calendar', label: T('Xếp lịch', 'Dienstplan'), desc: T('Lịch làm việc và giờ làm theo tháng', 'Dienstplan und Arbeitszeiten je Monat'), to: `/r/${rid}/plan` },
     { icon: 'invoice', label: T('Quittung lương tiền mặt', 'Quittung Lohn bar'), desc: T('Viết Quittung trả lương tiền mặt, tự ghi Kassenbuch', 'Barauszahlung Lohn quittieren, Kassenbuch-Buchung'), to: `/r/${rid}/hr/quittung` },
+    ...(role === 'owner' ? [{ icon: 'bank', label: T('Chuyển lương', 'Lohnüberweisung'), desc: T('Đưa bảng lương vào, tạo lệnh chuyển hàng loạt, duyệt bằng TAN', 'Lohnabrechnungen einlesen, Sammelüberweisung als SEPA-Datei, Freigabe per TAN'), to: `/r/${rid}/hr/transfer` }] : []),
   ]
   return (
     <>
