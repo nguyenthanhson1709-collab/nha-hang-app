@@ -16,6 +16,7 @@ import { kasseDoubts, kasseImages, kasseToItems, takePendingKasse } from '../kas
 import { aiReadKasse, lastAiError } from '../../lib/ai'
 import PdfSheet from '../../components/PdfSheet'
 import { dropProps } from '../../lib/drop'
+import { supabase } from '../../lib/supabase'
 
 // PDF tải lười (chunk riêng) vì @react-pdf/renderer khá nặng
 const pdfLib = () => import('../pdf')
@@ -379,17 +380,18 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
     } catch (e) { setErr((e as Error).message) }
   }
 
-  /** Hoá đơn đã hoàn tất không sửa được (GoBD): huỷ bản này (giữ số) và mở bản nháp mới cùng nội dung để sửa */
-  async function cancelAndCopy() {
+  /** Mở lại hoá đơn đã hoàn tất để sửa, giữ nguyên số (RPC nh_inv_reopen ghi lại mỗi lần mở) */
+  async function reopen() {
     if (!invoice.id || !confirm(L(
-      `Hoá đơn đã hoàn tất không được sửa trực tiếp.\n\nApp sẽ HUỶ hoá đơn ${invoice.invoice_number} (số vẫn giữ, ghi "Đã huỷ") và tạo bản nháp mới cùng nội dung để anh sửa, rồi hoàn tất với số mới.\n\nTiếp tục?`,
-      `Abgeschlossene Rechnungen können nicht geändert werden.\n\nRechnung ${invoice.invoice_number} wird storniert (Nummer bleibt erhalten) und ein neuer Entwurf mit gleichem Inhalt angelegt.\n\nFortfahren?`))) return
-    setBusy(true); setErr('')
+      `Mở lại hoá đơn ${invoice.invoice_number} để sửa?\n\nSố hoá đơn giữ nguyên. Sửa xong bấm "Hoàn tất hoá đơn" lại. Nếu đã gửi cho khách, hãy gửi lại bản mới.`,
+      `Rechnung ${invoice.invoice_number} zur Bearbeitung wieder öffnen?\n\nDie Nummer bleibt gleich. Danach erneut abschließen und ggf. neu versenden.`))) return
+    setBusy(true); setErr(''); setOk('')
     try {
-      await setInvoiceStatus(invoice.id, 'cancelled')
-      const copy: Partial<Invoice> = { ...invoice, id: undefined, invoice_number: null, desired_number: null, status: 'draft', intro_text: invoice.intro_text, closing_text: invoice.closing_text }
-      const newId = await saveDraft(rid!, copy, items)
-      nav(`${listBase}/${newId}`)
+      const { error } = await supabase.rpc('nh_inv_reopen', { p_invoice: invoice.id })
+      if (error) throw new Error(error.message)
+      const r = await loadInvoice(invoice.id)
+      setInvoice(r.invoice); setItems(r.items); setDirty(false)
+      setOk(L(`Đã mở lại hoá đơn để sửa. Số ${r.invoice.desired_number} sẽ được giữ khi hoàn tất.`, `Rechnung wieder geöffnet. Nummer ${r.invoice.desired_number} bleibt beim Abschließen erhalten.`))
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -606,7 +608,7 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
         {locked && invoice.status !== 'cancelled' && <button onClick={share} disabled={busy}>{L('Chia sẻ', 'Teilen')}</button>}
         {locked && invoice.status !== 'cancelled' && <button onClick={openMail} disabled={busy}>{L('Gửi email', 'Per E-Mail senden')}</button>}
         {!isQuote && locked && invoice.status === 'open' && <button className="primary" onClick={() => changeStatus('paid')} disabled={busy}>{L('Đã thanh toán', 'Als bezahlt markieren')}</button>}
-        {!isQuote && locked && invoice.status !== 'cancelled' && <button onClick={cancelAndCopy} disabled={busy} title={L('Huỷ hoá đơn này và tạo bản nháp mới cùng nội dung để sửa', 'Stornieren und als neuen Entwurf kopieren')}>✎ {L('Huỷ và sửa lại', 'Stornieren & neu bearbeiten')}</button>}
+        {!isQuote && locked && <button onClick={reopen} disabled={busy} title={L('Sửa hoá đơn này, giữ nguyên số', 'Rechnung bearbeiten, Nummer bleibt')}>✎ {L('Mở lại để sửa', 'Bearbeiten')}</button>}
         {!isQuote && locked && invoice.status === 'paid' && !invoice.kasse_paid && <button onClick={() => changeStatus('open')} disabled={busy}>{L('Đánh dấu chưa thanh toán', 'Als offen markieren')}</button>}
         {!isQuote && locked && invoice.status !== 'cancelled' && <button className="danger" onClick={() => changeStatus('cancelled')} disabled={busy}>{L('Huỷ hoá đơn', 'Stornieren')}</button>}
         {isQuote && locked && invoice.status === 'open' && <button className="danger" onClick={() => changeStatus('cancelled')} disabled={busy}>{L('Khách từ chối', 'Abgelehnt')}</button>}
