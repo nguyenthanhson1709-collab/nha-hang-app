@@ -104,6 +104,8 @@ export async function saveDraft(rid: string, inv: Partial<Invoice>, items: Invoi
     closing_text: inv.closing_text ?? '',
     desired_number: inv.desired_number?.trim() || null,
     total_net: totals.net, total_tax: totals.tax, total_gross: totals.gross,
+    // Chỉ gửi khi có (để hoá đơn thường vẫn lưu được trước khi chạy migration 064)
+    ...('kasse_paid' in inv ? { kasse_paid: inv.kasse_paid || null, kasse_receipt: inv.kasse_paid ? inv.kasse_receipt?.trim() || null : null } : {}),
   }
   let id = inv.id
   if (id) check(await supabase.from('nh_invoices').update(row).eq('id', id))
@@ -123,9 +125,9 @@ export async function finalizeInvoice(id: string): Promise<string> {
   return check(await supabase.rpc('nh_inv_finalize', { p_invoice: id })) as string
 }
 
-export async function setInvoiceStatus(id: string, status: 'open' | 'paid' | 'cancelled' | 'accepted') {
+export async function setInvoiceStatus(id: string, status: 'open' | 'paid' | 'cancelled' | 'accepted', paidAt?: string | null) {
   check(await supabase.from('nh_invoices').update({
-    status, paid_at: status === 'paid' ? new Date().toISOString().slice(0, 10) : null,
+    status, paid_at: status === 'paid' ? paidAt || new Date().toISOString().slice(0, 10) : null,
   }).eq('id', id))
 }
 

@@ -12,7 +12,7 @@ import { fillTemplate } from '../template'
 import { LANGS, companyText, type Lang } from '../pdfText'
 import { pdfFilename } from '../docname'
 import { EmailList, InvShell, StatusBadge, splitEmails, useL } from '../ui'
-import { kasseDoubts, kasseImages, kasseToItems } from '../kasse'
+import { kasseDoubts, kasseImages, kasseToItems, takePendingKasse } from '../kasse'
 import { aiReadKasse, lastAiError } from '../../lib/ai'
 import PdfSheet from '../../components/PdfSheet'
 import { dropProps } from '../../lib/drop'
@@ -117,12 +117,15 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
   const location = useLocation()
   // Vừa hoàn tất hoá đơn mới: mở PDF ngay khi tải xong
   const wantPreview = useRef(Boolean((location.state as { preview?: boolean } | null)?.preview))
+  // Mở từ nút "Hoá đơn từ bon Kasse": khách đã ăn và trả tiền ở Kasse
+  const kasseMode = docType === 'invoice' && !id && new URLSearchParams(location.search).has('kasse')
   const [company, setCompany] = useState<Company | null>(null)
   const [customers, setCustomers] = useState<Customer[]>([])
   const [articles, setArticles] = useState<Article[]>([])
   const [invoice, setInvoice] = useState<Partial<Invoice>>(() => docType === 'quote'
     ? { doc_type: 'quote', invoice_date: todayIso(), due_date: addDays(todayIso(), 14), status: 'draft', customer_snapshot: {}, delivery_type: 'none', delivery_date: null }
-    : { doc_type: 'invoice', invoice_date: todayIso(), status: 'draft', customer_snapshot: {}, delivery_type: 'service_date', delivery_date: todayIso() })
+    : { doc_type: 'invoice', invoice_date: todayIso(), status: 'draft', customer_snapshot: {}, delivery_type: 'service_date', delivery_date: todayIso(),
+        ...(kasseMode ? { kasse_paid: 'karte' as const, kasse_receipt: '' } : {}) })
   const [items, setItems] = useState<InvoiceItem[]>([])
   const [lunch, setLunch] = useState(false)
   const [sup2, setSup2] = useState(false)
@@ -150,6 +153,15 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
       .then(([c, cs, as]) => { setCompany(c); setCustomers(cs); setArticles(as) })
       .catch((e) => setErr(e.message))
   }, [rid])
+
+  // File bon thả ở danh sách: đọc ngay khi danh mục món đã tải (để AI so giá)
+  const pendingRead = useRef(kasseMode)
+  useEffect(() => {
+    if (!pendingRead.current || !company) return
+    pendingRead.current = false
+    const f = takePendingKasse()
+    if (f?.length) readKasse(f)
+  }, [company]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!id || loaded.current) return
@@ -200,6 +212,10 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
       const got = kasseToItems(r.lines, articles, lunch)
       setItems((list) => [...list, ...got].map((it, j) => ({ ...it, position: j + 1 })))
       if (r.doc_date && !isQuote) setInvoice((i) => ({ ...i, delivery_type: 'service_date', delivery_date: r.doc_date, delivery_end: null }))
+      if (!isQuote && (invoice.kasse_paid || kasseMode)) setInvoice((i) => ({
+        ...i, kasse_paid: r.payment === 'cash' ? 'bar' : r.payment === 'card' ? 'karte' : i.kasse_paid || 'karte',
+        kasse_receipt: r.receipt_no || i.kasse_receipt || '',
+      }))
       setDirty(true)
       const sum = round2(got.reduce((s, it) => s + it.quantity * it.unit_price_gross, 0))
       const match = Math.abs(sum - round2(r.gross || 0)) < 0.01
@@ -272,6 +288,8 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
     setBusy(true)
     try {
       await finalizeInvoice(invId)
+      // Bon đã trả ở Kasse: đánh dấu đã thanh toán đúng ngày ăn
+      if (invoice.kasse_paid) await setInvoiceStatus(invId, 'paid', invoice.delivery_date || invoice.invoice_date)
       if (!id) { nav(`${listBase}/${invId}`, { replace: true, state: { preview: true } }); return }
       const r = await loadInvoice(invId)
       setInvoice(r.invoice); setItems(r.items)
@@ -298,7 +316,7 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
   function openMail() {
     if (!company) return
     const vars = mailVars()
-    setMail({ to: custEmail || customer?.emails || '', subject: fillTemplate(companyText(company, invoice.language, 'email_subject', invoice.doc_type), vars), body: fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type), vars) })
+    setMail({ to: custEmail || customer?.emails || '', subject: fillTemplate(companyText(company, invoice.language, 'email_subject', invoice.doc_type, !!invoice.kasse_paid), vars), body: fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type, !!invoice.kasse_paid), vars) })
   }
   async function sendMail() {
     if (!mail || !invoice.id) return
@@ -321,8 +339,8 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
       const blob = await makePdf()
       const lib = await pdfLib()
       const vars = mailVars()
-      const subject = fillTemplate(companyText(company, invoice.language, 'email_subject', invoice.doc_type), vars)
-      const body = fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type), vars)
+      const subject = fillTemplate(companyText(company, invoice.language, 'email_subject', invoice.doc_type, !!invoice.kasse_paid), vars)
+      const body = fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type, !!invoice.kasse_paid), vars)
       const shared = await lib.shareBlob(blob, pdfFilename(invoice as Invoice), subject, body)
       if (!shared) {
         // Máy tính: tải PDF về rồi mở thư soạn sẵn để đính kèm
@@ -466,8 +484,23 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
             </div>}
           </div>
         </div>
+        {!isQuote && !locked && (
+          <div className={`kasse-paid${invoice.kasse_paid ? ' on' : ''}`}>
+            <label className="chk"><input type="checkbox" checked={!!invoice.kasse_paid}
+              onChange={(e) => update('kasse_paid', e.target.checked ? 'karte' : null)} /> 🧾 {L('Khách đã ăn và trả tiền ở Kasse (hoá đơn ghi "đã thanh toán", không có hạn trả và QR)', 'Gast hat bereits an der Kasse bezahlt (Rechnung ohne Zahlungsziel und QR)')}</label>
+            {invoice.kasse_paid && <div className="frow mt" style={{ gap: 8 }}>
+              <div style={{ flex: '0 1 160px' }}><span className="lbl">{L('Trả bằng', 'Bezahlt')}</span>
+                <select value={invoice.kasse_paid} onChange={(e) => update('kasse_paid', e.target.value as 'bar' | 'karte')}>
+                  <option value="karte">{L('Thẻ', 'Karte')}</option><option value="bar">{L('Tiền mặt', 'Bar')}</option>
+                </select></div>
+              <div style={{ flex: '0 1 200px' }}><span className="lbl">{L('Số bon Kasse', 'Kassenbon-Nr.')}</span>
+                <input value={invoice.kasse_receipt ?? ''} maxLength={40} onChange={(e) => update('kasse_receipt', e.target.value)} /></div>
+            </div>}
+          </div>
+        )}
         {locked && <p className="muted small" style={{ marginTop: 10, marginBottom: 0 }}>
-          {isQuote ? 'Gültig bis' : L('Hạn thanh toán', 'Fällig am')}: {fmtDate(invoice.due_date)}
+          {invoice.kasse_paid ? <>🧾 {L('Đã trả ở Kasse', 'An der Kasse bezahlt')} ({invoice.kasse_paid === 'bar' ? L('tiền mặt', 'bar') : L('thẻ', 'Karte')}){invoice.kasse_receipt ? ` · Bon ${invoice.kasse_receipt}` : ''}</>
+            : <>{isQuote ? 'Gültig bis' : L('Hạn thanh toán', 'Fällig am')}: {fmtDate(invoice.due_date)}</>}
           {invoice.sent_at && <> · {L('Đã gửi email', 'Per E-Mail gesendet')} {fmtDate(invoice.sent_at)} {L('tới', 'an')} {invoice.sent_to}</>}
           {invoice.paid_at && <> · {L('Đã thanh toán', 'Bezahlt am')} {fmtDate(invoice.paid_at)}</>}
         </p>}
@@ -478,7 +511,7 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
           <h2 style={{ marginTop: 0 }}>{L('Lời mở đầu (tuỳ chọn)', 'Einleitung (optional)')}</h2>
           <span className="lbl">{L('Để trống = dùng câu mặc định', 'Leer = Standardtext')}</span>
           <PresetPicker kind="intro" text={invoice.intro_text ?? ''} presets={presets} onPick={(t) => update('intro_text', t)} onChange={savePresets} />
-          <textarea value={invoice.intro_text ?? ''} placeholder={companyText(company, invoice.language, 'intro_text', invoice.doc_type)} onChange={(e) => update('intro_text', e.target.value)} />
+          <textarea value={invoice.intro_text ?? ''} placeholder={companyText(company, invoice.language, 'intro_text', invoice.doc_type, !!invoice.kasse_paid)} onChange={(e) => update('intro_text', e.target.value)} />
         </div>
       )}
 
@@ -496,8 +529,8 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
             </div>
             <label className="chk"><input type="checkbox" checked={lunch} onChange={(e) => setLunch(e.target.checked)} /> {L('Giá trưa (Mittag)', 'Mittagspreis')}</label>
             <button onClick={() => { setItems((l) => [...l, emptyItem()]); setDirty(true) }}>+ {L('Dòng tự do', 'Freie Position')}</button>
-            <label className={`btn${reading ? ' disabled' : ''}`} {...dropProps((fl) => readKasse([...fl]), reading)} title={L('Tải hoá đơn PDF hoặc ảnh từ máy Kasse, app tự điền món', 'Kassenbon (PDF/Foto) hochladen, Positionen werden übernommen')}>
-              {reading ? L('Đang đọc…', 'Wird gelesen…') : `📄 ${L('Từ hoá đơn Kasse', 'Aus Kassenbon')}`}
+            <label className={`btn drop${reading ? ' disabled' : ''}${invoice.kasse_paid && !items.length ? ' primary' : ''}`} {...dropProps((fl) => readKasse([...fl]), reading)} title={L('Tải hoá đơn PDF hoặc ảnh từ máy Kasse, app tự điền món', 'Kassenbon (PDF/Foto) hochladen, Positionen werden übernommen')}>
+              {reading ? L('Đang đọc…', 'Wird gelesen…') : `📄 ${L('Từ hoá đơn Kasse', 'Aus Kassenbon')}`}<span className="drop-hint">{L('hoặc kéo thả vào đây', 'oder hierher ziehen')}</span>
               <input type="file" accept="application/pdf,image/*" multiple hidden disabled={reading} onChange={(e) => { readKasse([...(e.target.files ?? [])]); e.target.value = '' }} />
             </label>
           </div>
@@ -540,7 +573,7 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
           <h2 style={{ marginTop: 0 }}>{L('Lời kết (tuỳ chọn)', 'Schlusstext (optional)')}</h2>
           <div><span className="lbl">{L('Lời kết (để trống = mặc định)', 'Schlusstext (leer = Standard)')}</span>
             <PresetPicker kind="closing" text={invoice.closing_text ?? ''} presets={presets} onPick={(t) => update('closing_text', t)} onChange={savePresets} />
-            <textarea value={invoice.closing_text ?? ''} placeholder={companyText(company, invoice.language, 'closing_text', invoice.doc_type)} onChange={(e) => update('closing_text', e.target.value)} /></div>
+            <textarea value={invoice.closing_text ?? ''} placeholder={companyText(company, invoice.language, 'closing_text', invoice.doc_type, !!invoice.kasse_paid)} onChange={(e) => update('closing_text', e.target.value)} /></div>
         </div>
       )}
 

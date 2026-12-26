@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { listDunnings, listInvoices, setInvoiceStatus } from '../api'
 import DunningDialog from '../DunningDialog'
+import { setPendingKasse } from '../kasse'
+import { dropProps } from '../../lib/drop'
 import type { Dunning, Invoice, InvoiceStatus } from '../types'
 import { supabase } from '../../lib/supabase'
 import { fmtDate, fmtEur, todayIso } from '../money'
@@ -70,6 +72,15 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
     })
   }, [rows, q, filter])
 
+  // Thả / chọn bon Kasse: mở hoá đơn mới đã đánh dấu trả ở Kasse, app tự đọc món
+  function fromKasse(files: File[]) {
+    if (!files.length) return
+    const bad = files.filter((f) => !(f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name)))
+    if (bad.length) { setErr(L(`Chỉ nhận ảnh hoặc PDF bon Kasse: ${bad.map((f) => f.name).join(', ')}`, `Nur Bild oder PDF des Kassenbons: ${bad.map((f) => f.name).join(', ')}`)); return }
+    setPendingKasse(files)
+    nav(`${base}/new?kasse=1`)
+  }
+
   const openSum = rows.filter((r) => r.status === 'open').reduce((s, r) => s + Number(r.total_gross), 0)
 
   return (
@@ -81,6 +92,12 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
           <Link to={`${base}/new`} className="btn primary">+ {L('Hoá đơn mới', 'Neue Rechnung')}</Link>
         </>}
       </div>
+      {!quote && <label className="btn drop kasse-drop" {...dropProps((fl) => fromKasse([...fl]))}
+        title={L('Khách đã ăn và trả tiền, cần hoá đơn (trên 250 € phải có tên, địa chỉ khách). App đọc bon, điền món và ghi "đã thanh toán".', 'Gast hat bereits bezahlt und braucht eine Rechnung (über 250 € mit Name und Anschrift).')}>
+        🧾 {L('Hoá đơn A4 từ bon Kasse (khách đã trả tiền)', 'A4-Rechnung aus Kassenbon (bereits bezahlt)')}
+        <span className="drop-hint">{L('chọn hoặc kéo thả PDF / ảnh bon vào đây', 'PDF / Foto wählen oder hierher ziehen')}</span>
+        <input type="file" accept="application/pdf,image/*" multiple hidden onChange={(e) => { fromKasse([...(e.target.files ?? [])]); e.target.value = '' }} />
+      </label>}
       {err && <div className="err">{err}</div>}
       <div className="toolbar">
         <input className="grow" placeholder={L('Tìm số hoá đơn hoặc tên khách…', 'Nummer oder Kunde suchen…')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -133,7 +150,8 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
                   </td>
                   <td className="n">{fmtEur(r.total_gross)}</td>
                   {!quote && <td className="n" onClick={(e) => e.stopPropagation()}>
-                    {(r.status === 'open' || r.status === 'paid') && (
+                    {r.kasse_paid ? <span className="kasse-tag" title={r.kasse_receipt ? `Bon ${r.kasse_receipt}` : ''}>🧾 {L('Trả ở Kasse', 'Kasse')}</span>
+                    : (r.status === 'open' || r.status === 'paid') && (
                       <label className={`paid-toggle${r.status === 'paid' ? ' on' : ''}`}>
                         <input type="checkbox" checked={r.status === 'paid'} disabled={busyId === r.id} onChange={() => togglePaid(r)} />
                         <span>{L('Đã thanh toán', 'Bezahlt')}{r.status === 'paid' && r.paid_tx_id && <span title={L(`Khớp tự động với tiền về ngân hàng ngày ${fmtDate(r.paid_at)}`, `Automatisch per Bankeingang vom ${fmtDate(r.paid_at)}`)}> 🏦</span>}</span>

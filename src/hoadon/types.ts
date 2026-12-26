@@ -85,6 +85,10 @@ export interface Invoice {
   sent_to: string | null
   paid_at: string | null
   paid_tx_id?: string | null
+  /** Đã thanh toán tại Kasse ('bar' | 'karte'): không có hạn trả, không QR. null = hoá đơn thường */
+  kasse_paid?: 'bar' | 'karte' | null
+  /** Số bon Kasse */
+  kasse_receipt?: string | null
   created_at: string
 }
 
