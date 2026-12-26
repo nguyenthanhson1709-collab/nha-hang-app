@@ -318,11 +318,16 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
     try { const b = blob ?? await makePdf(); (await pdfLib()).downloadBlob(b, pdfFilename(invoice as Invoice)) } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
-  const mailVars = () => ({ nummer: invoice.invoice_number ?? '', betrag: fmtEur(totals.gross), firma: company?.name ?? '', kunde: invoice.customer_snapshot?.name ?? '', gueltig: fmtDate(invoice.due_date), tage: String(company?.payment_days ?? '') })
+  const mailVars = () => ({ datum: fmtDate(invoice.invoice_date), nummer: invoice.invoice_number ?? '', betrag: fmtEur(totals.gross), firma: company?.name ?? '', kunde: invoice.customer_snapshot?.name ?? '', gueltig: fmtDate(invoice.due_date), tage: String(company?.payment_days ?? '') })
+  /** Tiêu đề email luôn kèm ngày hoá đơn: mẫu chưa có {datum} thì thêm "vom TT.MM.JJJJ" sau số */
+  const subjectTpl = () => {
+    const tpl = companyText(company!, invoice.language, 'email_subject', invoice.doc_type, !!invoice.kasse_paid)
+    return tpl.includes('{datum}') ? tpl : `${tpl} ${invoice.language === 'en' ? 'dated' : 'vom'} {datum}`
+  }
   function openMail() {
     if (!company) return
     const vars = mailVars()
-    setMail({ to: custEmail || customer?.emails || '', subject: fillTemplate(companyText(company, invoice.language, 'email_subject', invoice.doc_type, !!invoice.kasse_paid), vars), body: fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type, !!invoice.kasse_paid), vars) })
+    setMail({ to: custEmail || customer?.emails || '', subject: fillTemplate(subjectTpl(), vars), body: fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type, !!invoice.kasse_paid), vars) })
   }
   async function sendMail() {
     if (!mail || !invoice.id) return
@@ -345,7 +350,7 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
       const blob = await makePdf()
       const lib = await pdfLib()
       const vars = mailVars()
-      const subject = fillTemplate(companyText(company, invoice.language, 'email_subject', invoice.doc_type, !!invoice.kasse_paid), vars)
+      const subject = fillTemplate(subjectTpl(), vars)
       const body = fillTemplate(companyText(company, invoice.language, 'email_body', invoice.doc_type, !!invoice.kasse_paid), vars)
       const shared = await lib.shareBlob(blob, pdfFilename(invoice as Invoice), subject, body)
       if (!shared) {

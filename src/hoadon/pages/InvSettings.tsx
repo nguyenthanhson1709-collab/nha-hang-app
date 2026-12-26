@@ -177,7 +177,7 @@ export default function InvSettings() {
 
       <div className="card">
         <h2 style={{ marginTop: 0 }}>E-Mail</h2>
-        <p className="muted small">{L('Có thể dùng', 'Platzhalter')}: {'{nummer}'} {L('số hoá đơn', 'Nummer')}, {'{betrag}'} {L('số tiền', 'Betrag')}, {'{firma}'} {L('tên công ty', 'Firma')}, {'{kunde}'} {L('tên khách', 'Kunde')}.</p>
+        <p className="muted small">{L('Có thể dùng', 'Platzhalter')}: {'{nummer}'} {L('số hoá đơn', 'Nummer')}, {'{datum}'} {L('ngày hoá đơn (tiêu đề luôn có ngày)', 'Rechnungsdatum (im Betreff immer)')}, {'{betrag}'} {L('số tiền', 'Betrag')}, {'{firma}'} {L('tên công ty', 'Firma')}, {'{kunde}'} {L('tên khách', 'Kunde')}.</p>
         <span className="lbl">{L('Tiêu đề (tiếng Đức)', 'Betreff (Deutsch)')}</span><input {...f('email_subject')} />
         <div className="mt"><span className="lbl">{L('Nội dung (tiếng Đức)', 'Text (Deutsch)')}</span><textarea style={{ minHeight: 140 }} {...f('email_body')} /></div>
         <div className="mt"><span className="lbl">{L('Tiêu đề (tiếng Anh)', 'Betreff (Englisch)')}</span><input {...f('email_subject_en')} /></div>
