@@ -100,6 +100,7 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
       </label>}
       {err && <div className="err">{err}</div>}
       <div className="toolbar">
+        {!quote && <span className="muted small src-legend"><span className="src-tag k">K</span>{L('từ bon Kasse', 'Kassenbon')} <span className="src-tag w">R</span>{L('hoá đơn viết', 'geschrieben')}</span>}
         <input className="grow" placeholder={L('Tìm số hoá đơn hoặc tên khách…', 'Nummer oder Kunde suchen…')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} style={{ width: 'auto' }}>
           <option value="all">{L('Tất cả', 'Alle')}</option>
@@ -130,7 +131,11 @@ export default function Invoices({ docType = 'invoice' }: { docType?: 'invoice' 
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id} className="click" onClick={() => nav(`${base}/${quote ? 'quotes/' : ''}${r.id}`)}>
-                  <td>{r.invoice_number ?? <span className="muted">—</span>}</td>
+                  <td className="nowrap">{!quote && (() => {
+                    // Từ Kasse: đánh dấu trả ở Kasse hoặc số bắt đầu bằng 0 (số bon); còn lại là hoá đơn viết (YYYYMM###)
+                    const fromKasse = !!r.kasse_paid || /^0/.test(r.invoice_number ?? r.desired_number ?? '')
+                    return <span className={`src-tag ${fromKasse ? 'k' : 'w'}`} title={fromKasse ? L('Hoá đơn từ bon Kasse', 'Aus Kassenbon') : L('Hoá đơn viết', 'Geschriebene Rechnung')}>{fromKasse ? 'K' : 'R'}</span>
+                  })()}{r.invoice_number ?? <span className="muted">—</span>}</td>
                   <td className="hide-m">{fmtDate(r.invoice_date)}</td>
                   <td>{r.customer_snapshot?.name || <span className="muted">{L('(chưa có khách)', '(ohne Kunde)')}</span>}</td>
                   <td onClick={(e) => { if ((e.target as HTMLElement).closest('button')) e.stopPropagation() }}>
