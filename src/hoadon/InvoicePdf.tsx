@@ -250,7 +250,7 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl, dunning }: Invo
           <View style={s.payBox} wrap={false}>
             <View style={{ flex: 1 }}>
               <Text style={s.payTitle}>{t.paidTitle}</Text>
-              <Text>{t.paidText(fmtDate(paidOn), invoice.kasse_paid as 'bar' | 'karte', invoice.kasse_receipt ?? '')}</Text>
+              <Text>{t.paidText(fmtDate(paidOn), invoice.kasse_paid as 'bar' | 'karte', invoice.kasse_receipt ?? '', fmt(totals.gross))}</Text>
             </View>
           </View>
         ) : !isQuote && company.iban ? (

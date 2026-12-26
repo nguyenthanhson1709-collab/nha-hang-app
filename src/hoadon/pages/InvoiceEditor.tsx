@@ -210,7 +210,11 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
       const r = await aiReadKasse(rid!, imgs)
       if (!r || !r.lines?.length) throw new Error(L(`Không đọc được hoá đơn Kasse. ${lastAiError}`, `Kassenbon konnte nicht gelesen werden. ${lastAiError}`))
       const got = kasseToItems(r.lines, articles, lunch)
-      setItems((list) => [...list, ...got].map((it, j) => ({ ...it, position: j + 1 })))
+      // Trinkgeld trên bon: thêm dòng riêng 0 % để tổng hoá đơn = số khách đã trả bằng thẻ/tiền mặt
+      const tip = round2(Number(r.tip) || 0)
+      const tipItem: InvoiceItem[] = tip > 0 && !items.some((it) => /trinkgeld/i.test(it.name))
+        ? [{ ...emptyItem(), name: 'Trinkgeld', description: 'nicht umsatzsteuerbar', quantity: 1, unit: 'pauschal', unit_price_gross: tip, tax_rate: 0 }] : []
+      setItems((list) => [...list, ...got, ...tipItem].map((it, j) => ({ ...it, position: j + 1 })))
       if (r.doc_date && !isQuote) setInvoice((i) => ({ ...i, delivery_type: 'service_date', delivery_date: r.doc_date, delivery_end: null }))
       if (!isQuote && (invoice.kasse_paid || kasseMode)) setInvoice((i) => ({
         ...i, kasse_paid: r.payment === 'cash' ? 'bar' : r.payment === 'card' ? 'karte' : i.kasse_paid || 'karte',
@@ -221,12 +225,13 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
       const match = Math.abs(sum - round2(r.gross || 0)) < 0.01
       const head = L(`Đã đọc ${r.lines.length} dòng từ hoá đơn Kasse${r.receipt_no ? ` ${r.receipt_no}` : ''}${r.doc_date ? ` (${fmtDate(r.doc_date)})` : ''}, gộp thành ${got.length} món.`,
         `${r.lines.length} Positionen vom Kassenbon${r.receipt_no ? ` ${r.receipt_no}` : ''}${r.doc_date ? ` (${fmtDate(r.doc_date)})` : ''} übernommen, zusammengefasst zu ${got.length}.`)
+      const tipMsg = tipItem.length ? ' ' + L(`Đã thêm dòng Trinkgeld ${fmtEur(tip)} (0 %): tổng khách trả ${fmtEur(round2(sum + tip))}.`, `Trinkgeld ${fmtEur(tip)} (0 %) hinzugefügt: bezahlt ${fmtEur(round2(sum + tip))}.`) : ''
       const unknown = got.filter((it) => !it.article_id && !(it.unit_price_gross > 0))
       const unk = unknown.length ? ' ' + L(`Không tìm thấy trong danh mục, hãy nhập giá: ${unknown.map((it) => it.name || '?').join(', ')}.`, `Nicht in der Artikelliste, bitte Preis eintragen: ${unknown.map((it) => it.name || '?').join(', ')}.`) : ''
       if (!(Number(r.gross) > 0)) {
         const msg = `${head} ${L(`Giấy không ghi giá: giá lấy theo danh mục (${lunch ? 'giá trưa' : 'giá thường'}). Tổng ${fmtEur(sum)}.`, `Ohne Preise: Preise aus der Artikelliste (${lunch ? 'Mittagspreis' : 'Normalpreis'}). Summe ${fmtEur(sum)}.`)}${unk}`
         if (unknown.length) setErr(msg); else setOk(msg)
-      } else if (match) setOk(`${head} ${L(`Tổng ${fmtEur(sum)} khớp với Kasse.`, `Summe ${fmtEur(sum)} stimmt mit der Kasse überein.`)}`)
+      } else if (match) setOk(`${head} ${L(`Tổng ${fmtEur(sum)} khớp với Kasse.`, `Summe ${fmtEur(sum)} stimmt mit der Kasse überein.`)}${tipMsg}`)
       else {
         const base = items.length
         const doubt = kasseDoubts(got, articles).map(({ item, prices }) => L(
@@ -529,6 +534,8 @@ export default function InvoiceEditor({ docType = 'invoice' }: { docType?: 'invo
             </div>
             <label className="chk"><input type="checkbox" checked={lunch} onChange={(e) => setLunch(e.target.checked)} /> {L('Giá trưa (Mittag)', 'Mittagspreis')}</label>
             <button onClick={() => { setItems((l) => [...l, emptyItem()]); setDirty(true) }}>+ {L('Dòng tự do', 'Freie Position')}</button>
+            {!isQuote && !items.some((it) => /trinkgeld/i.test(it.name)) && <button title={L('Tiền tip khách trả cùng hoá đơn, 0 % thuế', 'Trinkgeld, ohne USt')}
+              onClick={() => { setItems((l) => [...l, { ...emptyItem(), name: 'Trinkgeld', description: 'nicht umsatzsteuerbar', unit: 'pauschal', tax_rate: 0 }]); setDirty(true) }}>+ Trinkgeld 0 %</button>}
             <label className={`btn drop${reading ? ' disabled' : ''}${invoice.kasse_paid && !items.length ? ' primary' : ''}`} {...dropProps((fl) => readKasse([...fl]), reading)} title={L('Tải hoá đơn PDF hoặc ảnh từ máy Kasse, app tự điền món', 'Kassenbon (PDF/Foto) hochladen, Positionen werden übernommen')}>
               {reading ? L('Đang đọc…', 'Wird gelesen…') : `📄 ${L('Từ hoá đơn Kasse', 'Aus Kassenbon')}`}<span className="drop-hint">{L('hoặc kéo thả vào đây', 'oder hierher ziehen')}</span>
               <input type="file" accept="application/pdf,image/*" multiple hidden disabled={reading} onChange={(e) => { readKasse([...(e.target.files ?? [])]); e.target.value = '' }} />
