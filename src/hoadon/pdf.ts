@@ -11,7 +11,7 @@ export type DunningPdf = { level: 1 | 2; date: string; dueDate: string; fee: num
 export async function renderInvoicePdf(company: Company, invoice: Invoice, items: InvoiceItem[], dunning?: DunningPdf | null): Promise<Blob> {
   const total = Math.round((computeTotals(items, invoice.price_mode ?? 'gross').gross + (dunning ? Number(dunning.fee) || 0 : 0)) * 100) / 100
   let qr: string | null = null
-  if (invoice.doc_type !== 'quote' && company.iban && company.bic && total > 0 && invoice.invoice_number) {
+  if (invoice.doc_type !== 'quote' && !invoice.kasse_paid && company.iban && company.bic && total > 0 && invoice.invoice_number) {
     qr = await girocodeDataUrl({
       name: company.account_holder || company.name, iban: company.iban, bic: company.bic,
       amount: total, reference: qrReference(invoice.invoice_number),

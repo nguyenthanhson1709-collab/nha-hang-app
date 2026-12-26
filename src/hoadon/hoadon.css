@@ -89,3 +89,7 @@
 .inv .email-row input { flex: 1; min-width: 0; }
 .dun-btn { display: block; margin-top: 6px; padding: 4px 10px; font-size: 12.5px; border-radius: 999px; border: 1px solid #c0392b88; background: #c0392b22; color: #ff8a7a; cursor: pointer; white-space: nowrap; }
 .dun-btn:hover { background: #c0392b44; }
+.inv .kasse-paid { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.inv .kasse-paid.on { border-style: solid; border-color: var(--accent, #FF9018); background: rgba(255, 144, 24, .06); }
+.inv .kasse-tag { font-size: 12px; color: var(--muted, #aaa); white-space: nowrap; }
+.inv .kasse-drop { width: 100%; margin-bottom: 12px; justify-content: center; }

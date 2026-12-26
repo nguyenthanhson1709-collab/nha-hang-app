@@ -103,12 +103,15 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl, dunning }: Invo
   const isDraft = !invoice.invoice_number
   const isQuote = invoice.doc_type === 'quote'
   const isNet = invoice.price_mode === 'net'
+  // Hoá đơn cho bon đã trả ở Kasse: không hạn trả, không QR, ghi rõ đã thanh toán
+  const kasse = !isQuote && !!invoice.kasse_paid
+  const paidOn = invoice.paid_at || invoice.delivery_date || invoice.invoice_date
   const unitPrice = (it: InvoiceItem) => isNet ? round2(netOf(it.unit_price_gross, it.tax_rate)) : Number(it.unit_price_gross)
   const lineTotal = (it: InvoiceItem) => round2(Number(it.quantity) * unitPrice(it))
   const dun = dunning && !isQuote && invoice.invoice_number ? dunning : null
   const docTitle = dun ? t.dunTitle(dun.level) : isQuote ? (isDraft ? t.quoteDraft : t.quote) : (isDraft ? t.draft : t.invoice)
   // Finalisierte Rechnungen haben immer due_date; Entwürfe zeigen dasselbe Datum, das beim Abschluss gesetzt würde
-  const dueDate = invoice.due_date || (!isQuote && invoice.invoice_date ? addDays(invoice.invoice_date, company.payment_days ?? 7) : null)
+  const dueDate = kasse ? null : invoice.due_date || (!isQuote && invoice.invoice_date ? addDays(invoice.invoice_date, company.payment_days ?? 7) : null)
   const manyRates = totals.taxGroups.length > 1
   const hasDelivery = invoice.delivery_type && invoice.delivery_type !== 'none' && invoice.delivery_date
   const register = [company.register_court ? `${t.court} ${company.register_court}` : '', company.register_number ? (/^\d/.test(company.register_number) ? `HRB ${company.register_number}` : company.register_number) : ''].filter(Boolean).join(', ')
@@ -130,6 +133,7 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl, dunning }: Invo
     [isQuote ? t.quoteDate : t.date, fmtDate(invoice.invoice_date)],
     ...(hasDelivery ? [[t.delivery[invoice.delivery_type], `${fmtDate(invoice.delivery_date)}${isPeriod(invoice.delivery_type) && invoice.delivery_end ? ` – ${fmtDate(invoice.delivery_end)}` : ''}`] as [string, string]] : []),
     ...(invoice.service_period ? [[t.service, invoice.service_period] as [string, string]] : []),
+    ...(kasse && invoice.kasse_receipt ? [[t.kasseBon, invoice.kasse_receipt] as [string, string]] : []),
     ...(dueDate ? [[isQuote ? t.validUntil : t.dueDate, fmtDate(dueDate)] as [string, string]] : []),
   ]
 
@@ -196,7 +200,7 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl, dunning }: Invo
           </View>
           <Text style={s.closing}>{t.dunClosing(dun.level, fmtDate(dun.dueDate), company.name)}</Text>
         </> : <>
-        <Text style={s.intro}>{fillTemplate(invoice.intro_text || companyText(company, lang, 'intro_text', invoice.doc_type), vars)}</Text>
+        <Text style={s.intro}>{fillTemplate(invoice.intro_text || companyText(company, lang, 'intro_text', invoice.doc_type, kasse), vars)}</Text>
 
         {/* Positionen: Kopfzeile wiederholt sich auf jeder Seite, Zeilen werden nicht getrennt */}
         <View>
@@ -238,11 +242,18 @@ export function InvoicePdf({ company, invoice, items, qrDataUrl, dunning }: Invo
           <View style={s.grandBox}><Text style={s.grandLabel}>{t.grand}</Text><Text style={s.grandValue}>{fmt(totals.gross)} €</Text></View>
         </View>
 
-        <Text style={s.closing}>{fillTemplate(invoice.closing_text || companyText(company, lang, 'closing_text', invoice.doc_type), vars)}</Text>
+        <Text style={s.closing}>{fillTemplate(invoice.closing_text || companyText(company, lang, 'closing_text', invoice.doc_type, kasse), vars)}</Text>
         </>}
 
         {/* Zahlung: QR links, Hinweise rechts (nur Rechnungen) */}
-        {!isQuote && company.iban ? (
+        {kasse ? (
+          <View style={s.payBox} wrap={false}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.payTitle}>{t.paidTitle}</Text>
+              <Text>{t.paidText(fmtDate(paidOn), invoice.kasse_paid as 'bar' | 'karte', invoice.kasse_receipt ?? '')}</Text>
+            </View>
+          </View>
+        ) : !isQuote && company.iban ? (
           <View style={s.payBox} wrap={false}>
             {qrDataUrl ? <Image style={s.qr} src={qrDataUrl} /> : null}
             <View style={{ flex: 1 }}>

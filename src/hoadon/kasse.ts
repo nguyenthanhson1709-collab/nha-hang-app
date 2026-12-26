@@ -3,6 +3,11 @@ import type { KasseLine } from '../lib/ai'
 import type { Article, InvoiceItem } from './types'
 import { round2 } from './money'
 
+/** File bon Kasse thả ở danh sách hoá đơn, chờ trang hoá đơn mới đọc (File không qua được URL) */
+let pending: File[] | null = null
+export const setPendingKasse = (f: File[] | null) => { pending = f }
+export const takePendingKasse = () => { const f = pending; pending = null; return f }
+
 const cleanName = (n: string, nr: string | null) => {
   const t = n.trim()
   if (!t) return nr ?? ''

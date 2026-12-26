@@ -64,6 +64,7 @@ const KASSE = obj({
   table: { ...nStr, description: "Tischnummer, falls gedruckt" },
   gross: { ...nNum, description: "Endbetrag brutto (Total/Summe), OHNE Trinkgeld; null wenn keiner gedruckt/geschrieben ist" },
   tip: { ...num, description: "Trinkgeld, 0 wenn nicht vorhanden" },
+  payment: { anyOf: [{ type: "string", enum: ["cash", "card"] }, { type: "null" }], description: "cash bei Bar/Gegeben/Rückgeld, card bei EC/Girocard/Kreditkarte/Visa/Mastercard/Karte, sonst null" },
   taxes: { type: "array", items: obj({ rate: { type: "number", enum: [0, 7, 19] }, net: num, tax: num, gross: num }) },
   lines: { type: "array", items: obj({
     qty: { ...num, description: "Menge vor dem x, z.B. 4 bei '4x'" },

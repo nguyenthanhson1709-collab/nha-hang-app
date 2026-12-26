@@ -30,6 +30,12 @@ const de = {
     + `\n\nMit freundlichen Grüßen\n${firma}`,
   dunSubject: (l: number, nr: string) => `${l === 1 ? 'Zahlungserinnerung' : 'Mahnung'} zur Rechnung ${nr}`,
   dunBody: (l: number, nr: string, amount: string, due: string, firma: string) => `Sehr geehrte Damen und Herren,\n\n${l === 1 ? 'für unsere Rechnung' : 'trotz unserer Zahlungserinnerung ist für unsere Rechnung'} ${nr} ${l === 1 ? 'konnten wir bisher keinen Zahlungseingang feststellen' : 'bisher keine Zahlung eingegangen'}. Anbei erhalten Sie unsere ${l === 1 ? 'Zahlungserinnerung' : 'Mahnung'}. Bitte überweisen Sie den offenen Betrag von ${amount} bis zum ${due}.\n\nSollten Sie die Zahlung bereits veranlasst haben, betrachten Sie diese E-Mail bitte als gegenstandslos.\n\nMit freundlichen Grüßen\n${firma}`,
+  kasseBon: 'Kassenbon', paidTitle: 'Bereits bezahlt',
+  paidText: (d: string, how: 'bar' | 'karte', bon: string) => `Der Rechnungsbetrag wurde am ${d} ${how === 'bar' ? 'bar' : 'per Karte'} an der Kasse bezahlt${bon ? ` (Kassenbon Nr. ${bon})` : ''}. Bitte nicht erneut überweisen.`,
+  kasseIntro: 'Vielen Dank für Ihren Besuch. Für Ihre Bewirtung berechnen wir Ihnen folgende Leistungen:',
+  kasseClosing: 'Wir freuen uns, Sie bald wieder bei uns begrüßen zu dürfen.\nMit freundlichen Grüßen\n{firma}',
+  kasseSubject: 'Rechnung {nummer}',
+  kasseBody: 'Sehr geehrte Damen und Herren,\n\nvielen Dank für Ihren Besuch. Anbei erhalten Sie die Rechnung {nummer} über {betrag}. Der Betrag wurde bereits an der Kasse bezahlt.\n\nMit freundlichen Grüßen\n{firma}',
   delivery: { delivery_date: 'Lieferdatum', delivery_period: 'Lieferzeitraum', service_date: 'Leistungsdatum', service_period: 'Leistungszeitraum', none: '' } as Record<DeliveryType, string>,
 }
 const en: typeof de = {
@@ -59,16 +65,25 @@ const en: typeof de = {
     + `\n\nKind regards,\n${firma}`,
   dunSubject: (l: number, nr: string) => `${l === 1 ? 'Payment reminder' : 'Second reminder'} for invoice ${nr}`,
   dunBody: (l: number, nr: string, amount: string, due: string, firma: string) => `Dear Sir or Madam,\n\nwe have not yet received payment for our invoice ${nr}. Please find attached our ${l === 1 ? 'payment reminder' : 'second reminder'} and transfer the outstanding amount of ${amount} by ${due}.\n\nIf you have already paid, please disregard this email.\n\nKind regards,\n${firma}`,
+  kasseBon: 'Receipt', paidTitle: 'Already paid',
+  paidText: (d: string, how: 'bar' | 'karte', bon: string) => `The invoice amount was paid on ${d} ${how === 'bar' ? 'in cash' : 'by card'} at the till${bon ? ` (receipt no. ${bon})` : ''}. Please do not transfer it again.`,
+  kasseIntro: 'Thank you for your visit. We charge you for the following:',
+  kasseClosing: 'We look forward to welcoming you again soon.\nKind regards,\n{firma}',
+  kasseSubject: 'Invoice {nummer}',
+  kasseBody: 'Dear Sir or Madam,\n\nthank you for your visit. Please find attached invoice {nummer} for {betrag}. The amount has already been paid at the till.\n\nKind regards,\n{firma}',
   delivery: { delivery_date: 'Delivery date', delivery_period: 'Delivery period', service_date: 'Service date', service_period: 'Service period', none: '' },
 }
 export const T = { de, en }
 
 type TextKey = 'intro_text' | 'closing_text' | 'email_subject' | 'email_body'
 const QUOTE_KEY = { intro_text: 'quoteIntro', closing_text: 'quoteClosing', email_subject: 'quoteSubject', email_body: 'quoteBody' } as const
+const KASSE_KEY = { intro_text: 'kasseIntro', closing_text: 'kasseClosing', email_subject: 'kasseSubject', email_body: 'kasseBody' } as const
 
 /** Default text for a document in its language (quotes use built-in texts; invoices use company settings, falling back to German). */
-export function companyText(c: Company, lang: Lang | undefined, key: TextKey, docType?: string): string {
+export function companyText(c: Company, lang: Lang | undefined, key: TextKey, docType?: string, kasse?: boolean): string {
   if (docType === 'quote') return T[lang === 'en' ? 'en' : 'de'][QUOTE_KEY[key]]
+  // Hoá đơn cho bon đã trả ở Kasse: câu mặc định không nhắc hạn chuyển khoản
+  if (kasse) return T[lang === 'en' ? 'en' : 'de'][KASSE_KEY[key]]
   if (lang === 'en') { const v = c[`${key}_en`]; if (v) return v }
   return c[key]
 }
