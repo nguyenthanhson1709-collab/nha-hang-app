@@ -623,10 +623,8 @@ export default function EmployeePage() {
   }
   const nPick = pick ? Object.keys(pick).length : 0
   const pickReady = !!pick && nPick > 0 && Object.values(pick).every(Boolean)
-  const folder = (title: string, list: EmpDoc[], open: boolean, slipBar = false) => (
-    <details className="folder" open={open}>
-      <summary><GIcon k="folder" /> {title} <span className="muted">({list.length})</span></summary>
-      {slipBar && list.length > 0 && (
+  /** Thanh chọn nhiều bảng lương để gửi một lần qua WhatsApp (ở Bảng lương gần nhất và thư mục Bảng lương) */
+  const pickBar = (list: EmpDoc[]) => (
         <div className="pick-bar">
           {pick ? <>
             <button onClick={() => setPick(null)}>{T('Hủy', 'Abbrechen')}</button>
@@ -635,7 +633,12 @@ export default function EmployeePage() {
               {nPick && !pickReady ? T('Đang chuẩn bị…', 'Wird vorbereitet…') : `${T('Gửi qua WhatsApp', 'Per WhatsApp senden')}${nPick ? ` (${nPick})` : ''}`}
             </button>
           </> : <button className="grow" onClick={() => setPick({})}>{T('Chọn nhiều bảng lương để gửi WhatsApp', 'Mehrere per WhatsApp senden')}</button>}
-        </div>)}
+        </div>
+  )
+  const folder = (title: string, list: EmpDoc[], open: boolean, slipBar = false) => (
+    <details className="folder" open={open}>
+      <summary><GIcon k="folder" /> {title} <span className="muted">({list.length})</span></summary>
+      {slipBar && list.length > 0 && pickBar(list)}
       {list.length ? <div className="list">{list.map(docRow)}</div> : <div className="small muted" style={{ padding: '6px 12px 12px' }}>{T('Chưa có', 'Leer')}</div>}
     </details>
   )
@@ -856,7 +859,9 @@ export default function EmployeePage() {
   const slipsCard = (o: { flat?: boolean } = {}) => (
     <Group icon={<GIcon k="folder" />} title={T('Bảng lương gần nhất', 'Letzte Lohnabrechnungen')} flat={o.flat}
       action={slips.length > 3 && <button className="pc-edit" onClick={() => (mobile ? setOpenSec({ ...openSec, docs: true }) : setTab('docs'))}>{T('Xem tất cả', 'Alle')} ({slips.length})</button>}>
-            {slips.length ? <div className="list">{slips.slice(0, 3).map(docRow)}</div> : <div className="kv-v empty">{T('Chưa có bảng lương', 'Keine Lohnabrechnungen')}</div>}
+            {slips.length > 0 && pickBar(slips)}
+            {/* Đang chọn: hiện tất cả các tháng để chọn được nhiều bảng lương */}
+            {slips.length ? <div className="list">{(pick ? slips : slips.slice(0, 3)).map(docRow)}</div> : <div className="kv-v empty">{T('Chưa có bảng lương', 'Keine Lohnabrechnungen')}</div>}
     </Group>
   )
   const workTimeCard = (o: { flat?: boolean } = {}) => (
