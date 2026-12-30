@@ -47,6 +47,11 @@ const COLS: Col[] = [
   { k: 'sonntagsregel', de: 'Sonntage', vi: 'Quy tắc Chủ nhật', w: 80, sticky: true, noXlsx: true, opts: SUN_RULES, auto: (e) => defaultSun(e.work_days) },
 ]
 const XCOLS = COLS.filter((c) => !c.noXlsx)
+/** Mindestlohn (brutto/giờ) theo tháng của bảng */
+const mindestlohn = (ym: string) => (ym >= '2027-01' ? 14.6 : ym >= '2026-01' ? 13.9 : ym >= '2025-01' ? 12.82 : 12.41)
+const num = (v: string) => { const t = v.trim(); if (!t) return NaN; return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) }
+/** Lương theo giờ = lương tháng × 12 / (giờ/tuần × 52). Số nhỏ (< 100) coi như đã là lương giờ. */
+const hourlyOf = (entgelt: number, weekly: number) => !(entgelt > 0) ? null : entgelt < 100 ? entgelt : weekly > 0 ? Math.round((entgelt * 12 / (weekly * 52)) * 100) / 100 : null
 const ymNow = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 type Data = Record<string, string>
@@ -295,7 +300,11 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
               <th key={c.k} lang="de" className="sm-pay" role="button" tabIndex={0} title={showPay ? T('Làm mờ lương', 'Entgelt ausblenden') : T('Hiện lương', 'Entgelt anzeigen')}
                 onClick={() => setShowPay(!showPay)} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setShowPay(!showPay) } }}>
                 {c.de} <span aria-hidden>{showPay ? '🙈' : '👁'}</span>{!de && <small>{c.vi}</small>}</th>
-            ) : <th key={c.k} lang="de" className={c.num ? '' : 'l'} style={{ minWidth: c.num ? undefined : Math.round((c.w || 70) * 0.8) }}>{c.de}{!de && <small>{c.vi}</small>}</th>)}</tr></thead>
+            ) : c.k === 'eintritt' ? [
+              <th key="stdlohn" lang="de" title={T(`Lương tháng × 12 / (giờ/tuần × 52). Đỏ = thấp hơn Mindestlohn ${String(mindestlohn(ym)).replace('.', ',')} €`, `Monatsentgelt × 12 / (Wochenstunden × 52). Rot = unter Mindestlohn ${String(mindestlohn(ym)).replace('.', ',')} €`)}>
+                Stundenlohn{!de && <small>{T('€ / giờ', '€ / Std')}</small>}</th>,
+              <th key={c.k} lang="de" className="l" style={{ minWidth: Math.round((c.w || 70) * 0.8) }}>{c.de}{!de && <small>{c.vi}</small>}</th>,
+            ] : <th key={c.k} lang="de" className={c.num ? '' : 'l'} style={{ minWidth: c.num ? undefined : Math.round((c.w || 70) * 0.8) }}>{c.de}{!de && <small>{c.vi}</small>}</th>)}</tr></thead>
             <tbody>
               {rows.map(({ e, st }) => (
                 <tr key={e.id} className={isNew(e) ? 'new' : XCOLS.some((c) => changed(e, st, c, val(e, st, c).v)) ? 'chgrow' : ''}>
@@ -303,6 +312,18 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
                     const { v, own } = val(e, st, c)
                     const editing = edit?.id === e.id && edit.k === c.k
                     const cls = `${c.num ? '' : 'l'}${own ? ' own' : ''}${!isNew(e) && changed(e, st, c, v) ? ' chg' : ''}`
+                    // Cột lương theo giờ (chỉ tính, không lưu, không xuất Excel) đứng trước Eintritt
+                    if (c.k === 'eintritt') {
+                      const hr = hourlyOf(num(val(e, st, COLS.find((x) => x.k === 'entgelt')!).v), num(val(e, st, COLS.find((x) => x.k === 'woche')!).v))
+                      const low = hr != null && hr < mindestlohn(ym)
+                      return [
+                        <td key="stdlohn" className={low ? 'sm-low' : ''} title={low ? T(`Thấp hơn Mindestlohn ${String(mindestlohn(ym)).replace('.', ',')} €/giờ`, `Unter Mindestlohn ${String(mindestlohn(ym)).replace('.', ',')} €/Std`) : undefined}>
+                          <span className={hr != null && !showPay ? 'masked' : ''}>{hr == null ? '' : hr.toFixed(2).replace('.', ',')}</span></td>,
+                        editing ? <td key={c.k} className={`${cls} ed`}><input autoFocus value={edit.v} onChange={(ev) => setEdit({ ...edit, v: ev.target.value })}
+                          onBlur={() => commit(e, st, c, edit.v)} onKeyDown={(ev) => { if (ev.key === 'Enter') (ev.target as HTMLInputElement).blur(); if (ev.key === 'Escape') setEdit(null) }} /></td>
+                          : <td key={c.k} className={cls} onClick={() => setEdit({ id: e.id, k: c.k, v })}><span>{v}</span></td>,
+                      ]
+                    }
                     if (editing) return (
                       <td key={c.k} className={`${cls} ed`}>
                         {c.opts ? (
