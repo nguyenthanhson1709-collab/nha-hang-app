@@ -48,7 +48,9 @@ const text = (r: Row | undefined) => (r ? r.items.map((i) => i.s.trim()).join(' 
 /** Trả null nếu trang không phải bảng lương DATEV */
 export function parsePayslip(items: TextItem[]): Payslip | null {
   const all = items.map((i) => i.s).join(' ')
-  if (!/Abrechnung der Brutto\/Netto-Bez/.test(all)) return /Abrechnung der Brutto-Netto-Bez/.test(all) ? parseOld(items) : null
+  // Bản in chỉ có số (nhãn nằm trên giấy in sẵn, không có trong PDF): nhận theo "73884/…", "für <Monat> <Jahr>", "*Pers.-Nr. …*"
+  const bare = !/Abrechnung der Brutto\/Netto-Bez/.test(all) && /\b\d{4,6}\/\d{4,6}\/\d{3,6}\b/.test(all) && /\*Pers\.-Nr\.\s*\d+\*/.test(all) && /für\s+(Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s+\d{4}/.test(all)
+  if (!bare && !/Abrechnung der Brutto\/Netto-Bez/.test(all)) return /Abrechnung der Brutto-Netto-Bez/.test(all) ? parseOld(items) : null
   const rows = toRows(items)
   const find = (re: RegExp) => rows.find((r) => r.items.some((i) => re.test(i.s)))
   const findItem = (re: RegExp) => items.find((i) => re.test(i.s))
@@ -69,14 +71,14 @@ export function parsePayslip(items: TextItem[]): Payslip | null {
 
   // Personal-Nr. / Geburtsdatum / StKl
   const pHdr = find(/^Personal-Nr\./)
-  const pRow = below(pHdr, 40, 60)
+  const pRow = pHdr ? below(pHdr, 40, 60) : rows.find((r) => r.items.some((i) => i.x < 60 && /^\d{5}\s+\d{6}(\s|$)/.test(i.s.trim())))
   const pTok = text(pRow).split(/\s+/)
   const birth = d6(pTok[1])
   const taxClass = pTok[2] && /^[1-6]$/.test(pTok[2]) ? Number(pTok[2]) : null
 
   // SV-Nummer / Krankenkasse / PGRS
   const sHdr = find(/^SV-Nummer/)
-  const sRow = below(sHdr, 40, 60)
+  const sRow = sHdr ? below(sHdr, 40, 60) : rows.find((r) => r.items.some((i) => i.x < 60 && /^\d{8}[A-Z]\d{3}\b/.test(i.s.trim())))
   let svNo: string | null = null, health: string | null = null, pgrs: string | null = null
   if (sRow) {
     // Tên Krankenkasse dài có thể dính vào cột số ("AOK Rheinland/Hamburg Die Ges 1789101 1111 1 30")
@@ -89,13 +91,14 @@ export function parsePayslip(items: TextItem[]): Payslip | null {
 
   // Eintritt / Austritt
   const eHdr = find(/^Eintritt$/)
-  const eRow = below(eHdr, 300, 420)
+  const eRow = eHdr ? below(eHdr, 300, 420)
+    : rows.find((r) => sRow && r.y < sRow.y - 3 && r.y > sRow.y - 40 && r.items.some((i) => i.x >= 300 && i.x < 420 && /^\d{6}(\s+\d{6})?$/.test(i.s.trim())))
   const ds = (eRow?.items.filter((i) => i.x >= 300 && i.x < 420) || []).flatMap((i) => i.s.trim().split(/\s+/)).filter((x) => /^\d{6}$/.test(x))
   const entry = d6(ds[0]), exit = d6(ds[1])
 
   // Steuer-ID
   const tHdr = find(/^Steuer-ID$/)
-  const tRow = below(tHdr, 300, 420)
+  const tRow = tHdr ? below(tHdr, 300, 420) : rows.find((r) => r.items.some((i) => i.x >= 300 && i.x < 420 && /^\d{11}$/.test(i.s.trim())))
   const taxId = (text(tRow).match(/\b(\d{11})\b/) || [])[1] || null
 
   // Arbeitgeber: "Vietbowl Mitte GmbH*Straße*PLZ Ort"
@@ -123,11 +126,17 @@ export function parsePayslip(items: TextItem[]): Payslip | null {
   }
 
   const moneyRight = (r: Row | undefined) => deNum(r?.items.filter((i) => i.x >= 470 && MONEY.test(i.s.trim())).pop()?.s)
-  const gross = moneyRight(rows.find((r) => Math.abs(r.y - gesY) <= 3))
+  const gesLabel = !!findItem(/^Steuer\/Sozialversicherung$/)
+  const gross = moneyRight(rows.find((r) => Math.abs(r.y - gesY) <= (gesLabel ? 3 : 8)))
   const nHdr = find(/^Netto-Verdienst$/)
-  const net = moneyRight(nHdr && rows.find((r) => r.y < nHdr.y - 3 && r.y > nHdr.y - 16 && r.items.some((i) => i.x >= 470 && MONEY.test(i.s.trim()))))
-  const bRow = rows.find((r) => r.items[0]?.s.trim() === 'Bank')
-  const kRow = rows.find((r) => r.items[0]?.s.trim() === 'Konto')
+  const hasMoney = (r: Row) => r.items.some((i) => i.x >= 470 && MONEY.test(i.s.trim()) && !i.s.trim().endsWith('-'))
+  // Không nhãn: Netto = số bên phải đầu tiên dưới dòng SV-Beitrag (dòng bắt đầu bằng "L" có nhiều cột), Auszahlung = số cuối trang
+  const svRow = rows.filter((r) => r.y < gesY - 20 && r.items[0]?.s.trim() === 'L').sort((a, b) => a.y - b.y)[0]
+  const net = moneyRight(nHdr ? rows.find((r) => r.y < nHdr.y - 3 && r.y > nHdr.y - 16 && r.items.some((i) => i.x >= 470 && MONEY.test(i.s.trim())))
+    : svRow ? rows.find((r) => r.y < svRow.y - 5 && hasMoney(r)) : undefined)
+  const lastRow = [...rows].filter(hasMoney).sort((a, b) => a.y - b.y)[0]
+  const kRow = rows.find((r) => r.items[0]?.s.trim() === 'Konto') ?? (bare ? lastRow : undefined)
+  const bRow = rows.find((r) => r.items[0]?.s.trim() === 'Bank') ?? (bare && kRow ? rows.find((r) => r.y > kRow.y + 6 && r.y < kRow.y + 20) : undefined)
   const bank = bRow?.items.filter((i) => i.x > 60 && i.x < 290).map((i) => i.s.trim()).join(' ').trim() || null
   const iban = kRow?.items.filter((i) => i.x > 60 && i.x < 290).map((i) => i.s.trim()).join(' ').trim() || null
   const payout = moneyRight(kRow)
