@@ -100,7 +100,7 @@ export async function importMonthlyPayslips(
     onProgress?.(i++, slips.length)
     const base = { file: s.file, period: s.p.period, name: s.p.name, pnr: s.p.pnr }
     const e = matchEmployee(employees, s.p.pnr, s.p.name, !!s.p.old)
-    if (!e) { out.push({ ...base, status: 'nomatch' }); continue }
+    if (!e) { out.push({ ...base, status: 'nomatch', slip: s }); continue }
     const who = [e.last_name, e.first_name].filter(Boolean).join(', ')
     const key = `${e.id}|${s.p.period}`
     if (seen.has(key)) { out.push({ ...base, status: 'exists', eid: e.id, slip: s, employee: who }); continue }
