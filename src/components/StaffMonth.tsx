@@ -376,6 +376,10 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
       <div className="sm-bar">
         {canPlan && <button className="st-btn primary" disabled={busy || !rows.length} onClick={makePlan}>{busy ? '…' : T('Xếp lịch', 'Dienstplan erstellen')}</button>}
         <span className="small muted">{T('Ô tự điền từ hồ sơ và lịch làm. Bấm vào ô để sửa; ô đã sửa có vạch cam bên trái, xoá trống để quay về giá trị tự tính. Nền cam: khác tháng trước; dòng nền xanh: nhân viên mới.', 'Felder werden aus Personalakte und Dienstplan übernommen. Zum Ändern anklicken; geänderte Felder sind orange markiert, leeren = automatischer Wert. Orange hinterlegt: anders als Vormonat; grüne Zeile: neuer Mitarbeiter.')}</span>
+        <label className={`st-btn drop${noTpl ? ' primary' : ''}`} {...dropProps((fl) => upTpl([...fl]))} title={T('Mẫu Word có chỗ {{DATE}}, {{SALARY}}…', 'Word-Vorlage mit {{DATE}}, {{SALARY}} …')}>
+            ⬆ {T('Mẫu Nachtrag (.docx)', 'Nachtrag-Vorlage (.docx)')}<span className="drop-hint">{T('hoặc kéo thả vào đây', 'oder hierher ziehen')}</span>
+            <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden onChange={(ev) => { upTpl([...(ev.target.files ?? [])]); ev.target.value = '' }} />
+          </label>
         <button className="st-btn" disabled={!rows.length} onClick={exportPdf}>PDF</button>
         <button className="st-btn" disabled={!rows.length} onClick={exportXlsx}>Excel</button>
       </div>
@@ -383,10 +387,6 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
         <div className="sm-bar sm-nachtrag">
           <span className="small">📝 {T(`Thay đổi hợp đồng từ 01.${ym.slice(5, 7)}.${ym.slice(0, 4)}, tạo Nachtrag:`, `Vertragsänderung ab 01.${ym.slice(5, 7)}.${ym.slice(0, 4)}, Nachtrag erstellen:`)}</span>
           {nachtragRows.map(({ e, st }) => <button key={e.id} className="st-btn" onClick={() => makeNachtrag(e, st)}>📄 {e.first_name} {e.last_name}</button>)}
-          <label className={`st-btn drop${noTpl ? ' primary' : ''}`} {...dropProps((fl) => upTpl([...fl]))} title={T('Mẫu Word có chỗ {{DATE}}, {{SALARY}}…', 'Word-Vorlage mit {{DATE}}, {{SALARY}} …')}>
-            ⬆ {T('Mẫu Nachtrag (.docx)', 'Nachtrag-Vorlage (.docx)')}<span className="drop-hint">{T('hoặc kéo thả vào đây', 'oder hierher ziehen')}</span>
-            <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden onChange={(ev) => { upTpl([...(ev.target.files ?? [])]); ev.target.value = '' }} />
-          </label>
         </div>
       )}
       {!rows.length ? <div className="card muted">{T('Tháng này chưa có nhân viên', 'Keine Mitarbeiter in diesem Monat')}</div> : (
