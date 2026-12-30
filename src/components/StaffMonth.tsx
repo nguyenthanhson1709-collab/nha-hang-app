@@ -8,7 +8,7 @@ import PlanNotes from './PlanNotes'
 import { asOfMonth, loadChanges, type EmpChange, type EmpField } from '../lib/empChanges'
 import PdfSheet from './PdfSheet'
 import { mitarbeiterlistePdf } from '../lib/hrTimePdf'
-import { buildSchedule, defaultSun, SUN_RULES, type SchedEmp, type SchedResult, type SunRule } from '../lib/scheduler'
+import { buildSchedule, defaultSun, SUN_RULES, SUN_YEAR_FROM, yearSundays, type SchedEmp, type SchedResult, type SunRule } from '../lib/scheduler'
 
 /**
  * Lịch làm nhân viên (Mitarbeiterliste je Monat): bảng theo tháng giống file Excel gửi văn phòng lương.
@@ -257,7 +257,18 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
       const mo = Number(ym.slice(5, 7)), exitHere = !!se.exit && se.exit <= last
       autoVac[se.id] = mo === 12 || exitHere ? rest : Math.round(rest / (13 - mo))
     }
-    const r = buildSchedule(ym, list, vac, (data || []) as never, { from, off, closed, autoVac, fixed, special })
+    // Từ 2027: số Chủ nhật đã làm từ đầu năm đến trước tháng này (quy tắc 15 Chủ nhật nghỉ/năm)
+    const sunYear: Record<string, number> = {}
+    const yr = Number(ym.slice(0, 4))
+    if (yr >= SUN_YEAR_FROM) {
+      const sus = yearSundays(yr).filter((d) => d < first)
+      if (sus.length) {
+        const ys = await supabase.from('nh_shifts').select('employee_id,shift_date').eq('restaurant_id', rid).in('shift_date', sus).range(0, 4999)
+        if (ys.error) { toast(ys.error.message); return }
+        for (const x of (ys.data || []) as { employee_id: string; shift_date: string }[]) sunYear[x.employee_id] = (sunYear[x.employee_id] || 0) + 1
+      }
+    }
+    const r = buildSchedule(ym, list, vac, (data || []) as never, { from, off, closed, autoVac, fixed, special, sunYear })
     if (missing.length) r.warnings.unshift(T(`Chưa có giờ/ngày hoặc ngày/tuần, không xếp: ${missing.join(', ')}`, `Ohne Std./Tag oder Tage/Woche, nicht eingeplant: ${missing.join(', ')}`))
     // Lưu luôn: Tổng hợp, Lịch theo ngày và hồ sơ từng nhân viên đọc cùng dữ liệu này
     const p: Plan = { ...r, from, replace: shifts.filter((s) => s.shift_date >= from).length, autoDel: autoOld.map((a) => a.id!) }
