@@ -5,6 +5,7 @@ import { dmy } from '../lib/format'
 import { isActive, type Employee } from '../lib/hr'
 import { monthDates, monthStat, noSurcharge, vacDays, type Shift, type Vacation } from '../lib/hrTime'
 import PlanNotes from './PlanNotes'
+import { asOfMonth, loadChanges, type EmpChange, type EmpField } from '../lib/empChanges'
 import PdfSheet from './PdfSheet'
 import { mitarbeiterlistePdf } from '../lib/hrTimePdf'
 import { buildSchedule, defaultSun, SUN_RULES, type SchedEmp, type SchedResult, type SunRule } from '../lib/scheduler'
@@ -47,6 +48,8 @@ const COLS: Col[] = [
   { k: 'sonntagsregel', de: 'Sonntage', vi: 'Quy tắc Chủ nhật', w: 80, sticky: true, noXlsx: true, opts: SUN_RULES, auto: (e) => defaultSun(e.work_days) },
 ]
 const XCOLS = COLS.filter((c) => !c.noXlsx)
+/** Cột hợp đồng: sửa trong bảng thì ghi luôn vào hồ sơ nhân viên (kèm ngày bắt đầu) */
+const SYNC: Record<string, EmpField | undefined> = { tag: 'daily_hours', tage: 'work_days', woche: 'weekly_hours', entgelt: 'gross_monthly', jahresurlaub: 'vacation_year' }
 /** Mindestlohn (brutto/giờ) theo tháng của bảng */
 const mindestlohn = (ym: string) => (ym >= '2027-01' ? 14.6 : ym >= '2026-01' ? 13.9 : ym >= '2025-01' ? 12.82 : 12.41)
 const num = (v: string) => { const t = v.trim(); if (!t) return NaN; return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) }
@@ -64,6 +67,10 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
   const [prev, setPrev] = useState<Record<string, Data>>({})
   const [last, setLast] = useState<Record<string, Data>>({})   // dữ liệu tháng trước, để đánh dấu ô thay đổi
   const [showPay, setShowPay] = useState(false)
+  // Thay đổi hợp đồng (giờ, ngày, lương, phép năm) và hồ sơ đã sửa từ bảng này
+  const [changes, setChanges] = useState<EmpChange[]>([])
+  const [patch, setPatch] = useState<Record<string, Partial<Employee>>>({})
+  useEffect(() => { loadChanges(rid).then(setChanges) }, [rid])
   const [edit, setEdit] = useState<{ id: string; k: string; v: string } | null>(null)
   type Plan = SchedResult & { from: string; replace: number; autoDel: string[] }
   const [plan, setPlan] = useState<Plan | null>(null)
@@ -98,7 +105,7 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
 
   const rows = useMemo(() => {
     const dates = monthDates(ym), first = dates[0], last = dates.at(-1)!
-    return emps
+    return emps.map((e0) => asOfMonth({ ...e0, ...patch[e0.id] } as Emp, ym, changes))
       .filter((e) => shifts.some((s) => s.employee_id === e.id) || ((!e.entry_date || e.entry_date <= last) && isActive(e, first)))
       .map((e) => {
         const sh = shifts.filter((s) => s.employee_id === e.id)
@@ -115,7 +122,7 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
         return { e, st: { ...monthStat(sh, vacDays(abs.filter((a) => a.employee_id === e.id), ym), noSurcharge(e)), rest } }
       })
       .sort((a, b) => (a.e.personnel_no || '').localeCompare(b.e.personnel_no || ''))
-  }, [emps, shifts, abs, ym, yv])
+  }, [emps, shifts, abs, ym, yv, patch, changes])
 
   // Giờ/tuần = giờ/ngày × ngày/tuần (theo số trong bảng, kể cả ô đã sửa)
   const wocheOf = (e: Emp, st: St): string => {
@@ -154,7 +161,48 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
     if (JSON.stringify(cur) === JSON.stringify(saved?.[e.id] || {})) return
     setSaved((s) => ({ ...(s || {}), [e.id]: cur }))
     const { error } = await supabase.from('nh_staff_month').upsert({ restaurant_id: rid, employee_id: e.id, ym, data: cur, updated_at: new Date().toISOString() })
-    if (error) toast(error.message)
+    if (error) { toast(error.message); return }
+    if (SYNC[c.k] && v) await syncProfile(e, st, c, v, cur)
+  }
+
+  /** Ô hợp đồng sửa trong bảng → ghi vào hồ sơ nhân viên, kèm ngày bắt đầu (ngày 1 của tháng) để làm Nachtrag.
+   *  Không ghi nếu đã có thay đổi bắt đầu sau tháng này (khi đó chỉ giữ số sửa cho riêng tháng này). */
+  async function syncProfile(e: Emp, st: St, c: Col, v: string, cur: Data) {
+    const parse = (x: string) => { const t = x.trim(); return t === '' ? NaN : Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) }
+    const nv = parse(v)
+    if (!Number.isFinite(nv)) return
+    const from = `${ym}-01`
+    const todo: { f: EmpField; k: string; old: number | null; nv: number }[] = []
+    const oldOf = (f: EmpField) => { const o = (e as unknown as Record<string, unknown>)[f]; return o == null ? null : Number(o) }
+    let f = SYNC[c.k]!
+    if (c.k === 'entgelt' && e.gross_monthly == null && e.hourly_wage != null && nv < 100) f = 'hourly_wage'
+    todo.push({ f, k: c.k, old: oldOf(f), nv })
+    // Giờ/ngày hoặc ngày/tuần đổi: giờ/tuần (chưa sửa tay) đổi theo
+    if ((c.k === 'tag' || c.k === 'tage') && !cur.woche) {
+      const tag = c.k === 'tag' ? nv : parse(val(e, st, COLS.find((x) => x.k === 'tag')!).v)
+      const tage = c.k === 'tage' ? nv : parse(val(e, st, COLS.find((x) => x.k === 'tage')!).v)
+      if (tag > 0 && tage > 0) todo.push({ f: 'weekly_hours', k: 'woche', old: oldOf('weekly_hours'), nv: Math.round(tag * tage * 100) / 100 })
+    }
+    const go = todo.filter((t) => t.old !== t.nv && !changes.some((x) => x.employee_id === e.id && x.field === t.f && x.valid_from > from))
+    if (!go.length) return
+    const rows: EmpChange[] = go.map((t) => {
+      const same = changes.find((x) => x.employee_id === e.id && x.field === t.f && x.valid_from === from)
+      return { employee_id: e.id, field: t.f, old_value: same ? same.old_value : t.old, new_value: t.nv, valid_from: from }
+    })
+    const ins = await supabase.from('nh_employee_changes').upsert(rows.map((r) => ({ ...r, restaurant_id: rid })), { onConflict: 'employee_id,field,valid_from' }).select('*')
+    if (ins.error) { toast(T('Chưa ghi được vào hồ sơ: hãy chạy file SQL 066 (thay đổi hợp đồng).', 'Akte nicht aktualisiert: bitte SQL 066 ausführen.')); return }
+    const upd = Object.fromEntries(go.map((t) => [t.f, t.nv])) as Partial<Employee>
+    const r2 = await supabase.from('nh_employees').update(upd).eq('id', e.id)
+    if (r2.error) { toast(r2.error.message); return }
+    setChanges((cs) => [...cs.filter((x) => !rows.some((r) => r.employee_id === x.employee_id && r.field === x.field && r.valid_from === x.valid_from)), ...rows])
+    setPatch((p) => ({ ...p, [e.id]: { ...p[e.id], ...upd } }))
+    // Hồ sơ đã có số mới: bỏ số sửa riêng của tháng này (giá trị tự tính giờ đã bằng)
+    const clean = { ...cur }; for (const t of go) delete clean[t.k]
+    if (JSON.stringify(clean) !== JSON.stringify(cur)) {
+      setSaved((s) => ({ ...(s || {}), [e.id]: clean }))
+      await supabase.from('nh_staff_month').upsert({ restaurant_id: rid, employee_id: e.id, ym, data: clean, updated_at: new Date().toISOString() })
+    }
+    toast(T(`Đã cập nhật hồ sơ ${e.first_name || ''} từ ${from.slice(8)}.${from.slice(5, 7)}.${from.slice(0, 4)} (cần Nachtrag).`, `Akte ${e.first_name || ''} ab ${from.slice(8)}.${from.slice(5, 7)}.${from.slice(0, 4)} aktualisiert (Nachtrag nötig).`))
   }
 
   // Xếp lịch tự động: tháng tới xếp cả tháng, tháng đang chạy xếp từ ngày mai (ca trước đó giữ nguyên)

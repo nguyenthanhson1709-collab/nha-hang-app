@@ -22,6 +22,7 @@ import PdfSheet from '../components/PdfSheet'
 import { SignaturePad } from '../components/SignaturePad'
 import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
+import { FIELD_LABEL, isMoney, loadChanges, type EmpChange } from '../lib/empChanges'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
 
@@ -106,6 +107,7 @@ export default function EmployeePage() {
   const [hs, setHs] = useState<HrSettings | null>(null)
   const [docs, setDocs] = useState<EmpDoc[]>([])
   const [contracts, setContracts] = useState<(EmpContract & { id: string })[]>([])
+  const [changes, setChanges] = useState<EmpChange[]>([])
   const [pending, setPending] = useState<Pending[]>([])
   const [photoUrl, setPhotoUrl] = useState('')
   const [busy, setBusy] = useState(false)
@@ -141,6 +143,7 @@ export default function EmployeePage() {
       supabase.from('nh_employment_contracts').select('*').eq('employee_id', eid!).order('start_date', { ascending: false }),
       supabase.from('nh_absences').select('id,kind,from_date,to_date,note').eq('employee_id', eid!).order('from_date', { ascending: false }),
     ])
+    loadChanges(rid!, eid!).then(setChanges)
     setDocs((d.data || []) as EmpDoc[]); setContracts((c.data || []) as never); setAbs((a.data || []) as Absence[]); setDocsReady(true)
   }
   useEffect(() => {
@@ -838,6 +841,20 @@ export default function EmployeePage() {
               ))}
               {!contracts.length && <div className="it muted">{T('Chưa có hợp đồng', 'Kein Vertrag erfasst')}</div>}
             </div>
+            {changes.length > 0 && <>
+              <div className="small muted" style={{ marginTop: 12, fontWeight: 600 }}>📝 {T('Thay đổi từ bảng xếp lịch (cần làm Nachtrag)', 'Änderungen aus dem Dienstplan (Nachtrag zum Arbeitsvertrag)')}</div>
+              <div className="list">
+                {[...new Set(changes.map((c) => c.valid_from))].sort().reverse().map((d) => (
+                  <div key={d} className="it" style={{ display: 'block' }}>
+                    <div className="t">{T('Áp dụng từ', 'Gültig ab')} {dmy(d)}</div>
+                    {changes.filter((c) => c.valid_from === d).map((c) => {
+                      const f = (x: number | null) => x == null ? '—' : isMoney(c.field) ? eur(x) : String(x).replace('.', ',')
+                      return <div key={c.field} className="small">{FIELD_LABEL[c.field][li]}: <span className="muted">{f(c.old_value)}</span> → <b>{f(c.new_value)}</b></div>
+                    })}
+                  </div>
+                ))}
+              </div>
+            </>}
     </Group>
   )
   const exitRow = (
