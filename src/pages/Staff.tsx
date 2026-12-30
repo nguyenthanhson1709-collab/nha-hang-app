@@ -237,18 +237,26 @@ export default function Staff() {
           entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? `${sl[0].p.period}-01`, exit_date: exit,
           employment_type: empTypeOf(withBase || p).employment_type, gross_monthly: withBase ? baseSalary(withBase) : null,
         }).select('id').single()
-        let data = ins
+        let data: { id: string } | null = ins
         let have = new Set<string>()
         if (error) {
           // Mã nhân viên đã có (cùng người nhưng tên in khác, vd. đổi họ): gắn phiếu vào hồ sơ đó, bỏ tháng đã có
           if (error.code !== '23505' || !p.pnr) throw error
-          const { data: ex } = await supabase.from('nh_employees').select('id').eq('restaurant_id', rid).eq('personnel_no', /^\d+$/.test(p.pnr) ? p.pnr.padStart(5, '0') : p.pnr).maybeSingle()
+          const { data: ex } = await supabase.from('nh_employees').select('id,first_name,last_name').eq('restaurant_id', rid).eq('personnel_no', /^\d+$/.test(p.pnr) ? p.pnr.padStart(5, '0') : p.pnr).maybeSingle()
           if (!ex) throw error
-          data = ex
-          const { data: ds } = await supabase.from('nh_employee_docs').select('period').eq('employee_id', ex.id).eq('kind', 'payslip')
-          have = new Set((ds || []).map((d: { period: string | null }) => (d.period || '').slice(0, 7)))
+          if (!sameName(`${ex.first_name} ${ex.last_name}`, p.name)) {
+            // Mã cũ được dùng lại cho người khác: tạo hồ sơ riêng không mã, ghi mã cũ vào ghi chú
+            const { data: ins2, error: e2 } = await supabase.from('nh_employees').insert({
+              restaurant_id: rid, ...n, personnel_no: null, note: `Pers.-Nr. ${p.pnr} (frühere Abrechnung)`, address: p.address, birth_date: p.birth, tax_class: p.taxClass,
+              pension_no: p.svNo, health_insurance: p.health, tax_id: p.taxId, company: p.employer,
+              entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? `${sl[0].p.period}-01`, exit_date: exit,
+            }).select('id').single()
+            if (e2) throw e2
+            data = ins2
+          } else data = { id: ex.id }
         }
         if (!data) throw new Error('insert')
+        if (data.id !== ins?.id) { const { data: ds } = await supabase.from('nh_employee_docs').select('period').eq('employee_id', data.id).eq('kind', 'payslip'); have = new Set((ds || []).map((d: { period: string | null }) => (d.period || '').slice(0, 7))) }
         for (const s of sl) {
           if (have.has(s.p.period)) continue
           const path = await uploadHrFile(rid!, data.id, s.blob, `Lohnabrechnung_${s.p.period}.pdf`)
@@ -285,31 +293,69 @@ export default function Staff() {
     toast(T(`Đã cập nhật ngày vào làm cho ${entryFix.length} người`, `Eintritt für ${entryFix.length} Mitarbeiter aktualisiert`))
     load()
   }
+  /** Đọc lại toàn bộ bảng lương đã lưu: phiếu nào không đúng tên người được gắn thì chuyển sang đúng người (hoặc tạo hồ sơ),
+   *  rồi lấy lại ngày vào làm (Eintritt sớm nhất in trên bảng lương) và ngày nghỉ của mọi nhân viên (người dùng 30.12.2026) */
   async function fixSuspect() {
+    if (!slipHave) return
     setFixing('…')
     const { readPayslips, sameName, matchEmployee } = await import('../lib/payslipImport')
-    const toCreate: SlipResult[] = [], drop: string[] = []
-    let moved = 0, ok = 0, i = 0, fail = 0
-    for (const d of suspect) {
-      setFixing(`${++i} / ${suspect.length}`)
-      const e = all.find((x) => x.id === d.employee_id)!
+    type Info = { n: string; p: string; e: string | null; x: string | null }
+    const info = new Map<string, Info>()
+    let i = 0, fail = 0, moved = 0, created = 0, dates = 0
+    for (const d of slipHave.docs) {
+      setFixing(`${T('đọc', 'lese')} ${++i} / ${slipHave.docs.length}`)
+      const ck = `nh-slip-info:v1:${d.id}`
+      const c = localStorage.getItem(ck)
+      if (c) { try { info.set(d.id, JSON.parse(c)); continue } catch { /* đọc lại */ } }
       const { data } = await supabase.storage.from(HR_BUCKET).download(d.path)
-      if (!data) { fail++; continue }
-      const sl = (await readPayslips([new File([data], 'slip.pdf', { type: 'application/pdf' })]).catch(() => [])).find((s) => s.p.period === d.ym)
+      const sl = data ? (await readPayslips([new File([data], 'slip.pdf', { type: 'application/pdf' })]).catch(() => [])).find((s) => s.p.period === d.ym) : undefined
       if (!sl) { fail++; continue }
-      if (sameName(`${e.first_name} ${e.last_name}`, sl.p.name)) { ok++; localStorage.setItem(okKey(d.id), sl.p.entry || ''); continue }
-      const to = matchEmployee(all.filter((x) => x.id !== e.id), sl.p.pnr, sl.p.name, true)
-      if (to) { const { error } = await supabase.from('nh_employee_docs').update({ employee_id: to.id }).eq('id', d.id); if (!error) moved++; continue }
-      toCreate.push({ file: d.path, period: sl.p.period, name: sl.p.name, pnr: sl.p.pnr, status: 'nomatch', slip: sl }); drop.push(d.id)
+      const v: Info = { n: sl.p.name, p: sl.p.pnr, e: sl.p.entry, x: sl.p.exit }
+      localStorage.setItem(ck, JSON.stringify(v)); info.set(d.id, v)
     }
-    if (toCreate.length) {
-      const res = await createFromSlips(toCreate)
-      const done = drop.filter((_, k) => res[k].status === 'saved')
-      if (done.length) await supabase.from('nh_employee_docs').delete().in('id', done)
-      setImp({ busy: false, prog: '', res })
+    // 1) Phiếu gắn nhầm người
+    const owner = new Map(slipHave.docs.map((d) => [d.id, d.employee_id]))
+    const people = [...all]
+    const fresh: { name: string; pnr: string; docs: string[] }[] = []
+    for (const d of slipHave.docs) {
+      const v = info.get(d.id); const e = people.find((x) => x.id === d.employee_id)
+      if (!v || !e || !v.n.trim() || sameName(`${e.first_name} ${e.last_name}`, v.n)) continue
+      const to = matchEmployee(people.filter((x) => x.id !== e.id), v.p, v.n, true)
+      if (to) { owner.set(d.id, to.id); continue }
+      const g = fresh.find((f) => sameName(f.name, v.n))
+      if (g) g.docs.push(d.id); else fresh.push({ name: v.n, pnr: v.p, docs: [d.id] })
+    }
+    for (const f of fresh) {
+      setFixing(T('tạo hồ sơ…', 'Akten…'))
+      const pn = /^\d+$/.test(f.pnr) ? f.pnr.padStart(5, '0') : f.pnr
+      const free = !people.some((x) => x.personnel_no === pn)
+      const { data, error } = await supabase.from('nh_employees').insert({ restaurant_id: rid, ...splitName(f.name), personnel_no: free ? pn : null, note: free ? null : `Pers.-Nr. ${f.pnr} (frühere Abrechnung)` }).select('*').single()
+      if (error || !data) { fail += f.docs.length; continue }
+      people.push(data as Row); created++
+      for (const id of f.docs) owner.set(id, data.id)
+    }
+    for (const d of slipHave.docs) {
+      const to = owner.get(d.id)
+      if (to && to !== d.employee_id) { const r = await supabase.from('nh_employee_docs').update({ employee_id: to }).eq('id', d.id); if (!r.error) moved++ }
+    }
+    // 2) Ngày vào làm / ngày nghỉ theo bảng lương
+    const upTo = slipHave.upTo
+    for (const e of people) {
+      const ds = slipHave.docs.filter((d) => owner.get(d.id) === e.id).sort((a, b) => a.ym.localeCompare(b.ym))
+      if (!ds.length) continue
+      // Eintritt in trên phiếu (bỏ số đọc sai: Eintritt sau tháng của chính phiếu đó)
+      const entries = ds.map((d) => { const v = info.get(d.id)?.e; return v && v.slice(0, 7) <= d.ym ? v : null }).filter((x): x is string => !!x).sort()
+      const entry = entries[0] ?? `${ds[0].ym}-01`
+      const last = ds[ds.length - 1]
+      const aus = info.get(last.id)?.x ?? null
+      const exit = aus ?? (upTo && last.ym < upTo ? monthEnd(last.ym) : null)
+      if (entry !== e.entry_date || exit !== (e.exit_date ?? null)) {
+        const { error } = await supabase.from('nh_employees').update({ entry_date: entry, exit_date: exit }).eq('id', e.id)
+        if (!error) dates++
+      }
     }
     setFixing(null); setOkTick((x) => x + 1)
-    toast(T(`Kiểm tra xong: ${ok} phiếu đúng người, ${moved} phiếu chuyển sang đúng người, ${toCreate.length} phiếu tạo hồ sơ mới${fail ? `, ${fail} phiếu không đọc được` : ''}.`, `${ok} korrekt, ${moved} verschoben, ${toCreate.length} neu angelegt${fail ? `, ${fail} unlesbar` : ''}.`))
+    toast(T(`Đọc lại xong: ${moved} phiếu chuyển sang đúng người, ${created} hồ sơ mới, ${dates} người cập nhật ngày vào làm / nghỉ${fail ? `, ${fail} phiếu không đọc được` : ''}.`, `${moved} verschoben, ${created} neue Akten, ${dates} Daten aktualisiert${fail ? `, ${fail} unlesbar` : ''}.`))
     load()
   }
   const exitTodo = slipHave ? exitPlan(all, slipHave) : []
@@ -386,7 +432,7 @@ export default function Staff() {
         {suspect.length > 0 && (
           <div className="alert warn" style={{ margin: 0 }}>
             ⚠ {T(`${suspect.length} bảng lương có tháng trước ngày vào làm của người được gắn, có thể bị gắn nhầm người (bảng lương cũ trùng mã nhân viên).`, `${suspect.length} Abrechnungen liegen vor dem Eintritt der zugeordneten Person (evtl. falsch zugeordnet).`)}{' '}
-            <button className="btn" disabled={!!fixing} onClick={fixSuspect}>{fixing ? `${T('Đang kiểm tra', 'Prüfe')} ${fixing}` : T('Kiểm tra và sửa', 'Prüfen und korrigieren')}</button>
+            <button className="btn" disabled={!!fixing} onClick={fixSuspect}>{fixing ? `${T('Đang kiểm tra', 'Prüfe')} ${fixing}` : T('Đọc lại toàn bộ bảng lương', 'Alle Abrechnungen neu prüfen')}</button>
           </div>
         )}
         {list && pnrGaps.length > 0 && (
@@ -399,6 +445,7 @@ export default function Staff() {
             <button className="ghost" style={{ padding: 0, textAlign: 'left', width: '100%' }} onClick={() => setShowMiss(!showMiss)} aria-expanded={showMiss}>
               ⚠ {T(`${missing.length} nhân viên còn thiếu bảng lương (tính từ ngày vào làm đến ${slipHave!.upTo!.slice(5)}/${slipHave!.upTo!.slice(0, 4)}, cả người đã nghỉ)`, `${missing.length} Mitarbeiter mit fehlenden Lohnabrechnungen (ab Eintritt bis ${slipHave!.upTo!.slice(5)}/${slipHave!.upTo!.slice(0, 4)}, inkl. Ausgeschiedene)`)} {showMiss ? '▴' : '▾'}
             </button>
+            <div style={{ marginTop: 6 }}><button className="btn" disabled={!!fixing} onClick={fixSuspect}>{fixing ? `${T('Đang kiểm tra', 'Prüfe')} ${fixing}` : T('Đọc lại toàn bộ bảng lương, sửa ngày vào làm / nghỉ', 'Alle Abrechnungen neu prüfen, Ein-/Austritt korrigieren')}</button></div>
             {showMiss && <div className="list" style={{ marginTop: 8 }}>
               {missing.map(({ e, m }) => (
                 <button key={e.id} className="it" style={{ width: '100%', textAlign: 'left' }} onClick={() => nav(`/r/${rid}/hr/${e.id}?tab=docs`)}>
