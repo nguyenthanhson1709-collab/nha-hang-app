@@ -147,7 +147,7 @@ export default function Staff() {
     for (const e of all) if (isActive(e)) { const k = e.job_title || '-'; m.set(k, (m.get(k) || 0) + 1) }
     return [...m.entries()].sort((a, b) => (a[0] === '-' ? 1 : b[0] === '-' ? -1 : b[1] - a[1] || a[0].localeCompare(b[0])))
   }, [all])
-  const pnrNum = (e: Row) => (e.personnel_no && /^\d+$/.test(e.personnel_no) ? Number(e.personnel_no) : -1)
+  const pnrNum = (e: Row) => (e.personnel_no && /\d/.test(e.personnel_no) ? Number(e.personnel_no.replace(/\D/g, '')) : -1)
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
     return all
@@ -229,8 +229,8 @@ export default function Staff() {
       const exit = [...sl].reverse().map((s) => s.p.exit).find(Boolean) ?? (p.period < upTo ? monthEnd(p.period) : null)
       try {
         const { data, error } = await supabase.from('nh_employees').insert({
-          // Pers.-Nr. của bảng lương cũ (Mandant khác) ghi "A00003" để không trùng số với nhân viên hiện tại
-          restaurant_id: rid, ...n, personnel_no: p.pnr ? (p.old ? `A${p.pnr.padStart(5, '0')}` : p.pnr) : null,
+          // Mã nhân viên của quán giữ nguyên từ 2019 (00007 năm 2019 vẫn là 00007): ghi đủ 5 chữ số như DATEV
+          restaurant_id: rid, ...n, personnel_no: p.pnr ? (/^\d+$/.test(p.pnr) ? p.pnr.padStart(5, '0') : p.pnr) : null,
           address: p.address, birth_date: p.birth, tax_class: p.taxClass, pension_no: p.svNo,
           health_insurance: p.health, tax_id: p.taxId, bank_name: p.bank, company: p.employer,
           entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? `${sl[0].p.period}-01`, exit_date: exit,
