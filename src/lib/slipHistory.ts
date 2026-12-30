@@ -20,22 +20,8 @@ export function prevYm(ym: string) {
   return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
 }
 
-/** Khoảng trống ≥ BREAK tháng liền nhau = nghỉ việc rồi quay lại (người dùng 30.12.2026), không tính là thiếu bảng lương */
-export const BREAK = 3
-function runs(ms: string[]): string[][] {
-  const out: string[][] = []
-  for (const m of [...ms].sort()) { const r = out.at(-1); if (r && nextYm(r.at(-1)!) === m) r.push(m); else out.push([m]) }
-  return out
-}
-/** Tháng chưa có bảng lương: từ tháng vào làm đến tháng nghỉ (hoặc `upTo`), bỏ các khoảng nghỉ việc (≥ 3 tháng liền) */
+/** Tháng chưa có bảng lương: từ tháng vào làm đến tháng nghỉ (hoặc `upTo` = tháng mới nhất quán đã có bảng lương) */
 export function missingMonths(e: { entry_date: string | null; exit_date: string | null }, have: Set<string>, upTo: string): string[] {
-  return runs(allMissing(e, have, upTo)).filter((r) => r.length < BREAK).flat()
-}
-/** Các khoảng nghỉ việc giữa chừng (≥ 3 tháng liền không có bảng lương) */
-export function breakMonths(e: { entry_date: string | null; exit_date: string | null }, have: Set<string>, upTo: string): string[] {
-  return runs(allMissing(e, have, upTo)).filter((r) => r.length >= BREAK).flat()
-}
-function allMissing(e: { entry_date: string | null; exit_date: string | null }, have: Set<string>, upTo: string): string[] {
   if (!e.entry_date) return []
   const end = e.exit_date && ymOf(e.exit_date) < upTo ? ymOf(e.exit_date) : upTo
   const out: string[] = []
