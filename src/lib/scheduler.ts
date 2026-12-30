@@ -5,6 +5,8 @@
 // - Quy tắc Chủ nhật từng người; 24./25.12 đóng cửa; làm ngày lễ → tuần sau bớt 1 ngày (Ersatzruhetag)
 // - Ngày phép là ngày làm (tính vào số ngày của tuần)
 // - Mục tiêu nhân sự theo khung giờ (besetzung_ziel)
+// - Từ 2027 (người dùng chốt 30.12.2026): mỗi nhân viên nghỉ ít nhất 15 Chủ nhật/năm (§ 11 ArbZG);
+//   giới hạn "max. 1/2 Chủ nhật mỗi tháng" bỏ, thay bằng hạn mức năm chia đều theo tháng. "keine" vẫn giữ.
 import { holidayOf, weekday } from './hrTime'
 
 export type SunRule = 'keine' | 'jeden' | 'max. 1' | 'max. 2' | 'alle'
@@ -12,6 +14,28 @@ export const SUN_RULES: SunRule[] = ['keine', 'jeden', 'max. 1', 'max. 2', 'alle
 /** Mặc định khi chưa đặt: tối đa 2 Chủ nhật/tháng, người làm 2 ngày/tuần: 1 */
 export const defaultSun = (days: number | null | undefined): SunRule => ((days || 0) <= 2 ? 'max. 1' : 'max. 2')
 export type SchedEmp = { id: string; name: string; hours: number; days: number; entry: string | null; exit: string | null; sun: SunRule | null }
+/** Năm áp dụng quy tắc 15 Chủ nhật nghỉ/năm */
+export const SUN_YEAR_FROM = 2027
+export const SUN_FREE_YEAR = 15
+const sundaysOf = (y: number, from?: string | null, to?: string | null) => {
+  const out: string[] = []
+  const d = new Date(y, 0, 1, 12); while (d.getDay() !== 0) d.setDate(d.getDate() + 1)
+  for (; d.getFullYear() === y; d.setDate(d.getDate() + 7)) { const k = iso(d); if ((!from || k >= from) && (!to || k <= to)) out.push(k) }
+  return out
+}
+/** Tất cả Chủ nhật của năm (để tải số Chủ nhật đã làm) */
+export const yearSundays = (y: number) => sundaysOf(y)
+/** Số Chủ nhật tối đa được làm từ đầu năm đến hết ngày `through` (quy tắc 15 Chủ nhật nghỉ, chia đều cả năm; vào/nghỉ giữa năm tính theo tỉ lệ) */
+export function sunAllowedThrough(through: string, entry: string | null, exit: string | null): number {
+  const y = Number(through.slice(0, 4))
+  if (y < SUN_YEAR_FROM) return Infinity
+  const all = sundaysOf(y), act = sundaysOf(y, entry, exit)
+  if (!act.length) return 0
+  const free = Math.ceil((SUN_FREE_YEAR * act.length) / all.length)
+  const work = Math.max(0, act.length - free)
+  const upto = act.filter((d) => d <= through).length
+  return Math.ceil((work * upto) / act.length - 1e-9)
+}
 export type PrevShift = { employee_id: string; shift_date: string; start_time: string; end_time: string }
 export type FixedShift = { employee_id: string; day: string; start: string; end: string; note?: string | null }
 export type PlanShift = { employee_id: string; shift_date: string; start_time: string; end_time: string; break_min: number; note: string }
@@ -68,7 +92,7 @@ export type SchedResult = { shifts: PlanShift[]; perEmp: Record<string, { days: 
  * o.fixed: ca cố định (Fester Dienst) đặt trước, kể cả ngày đóng cửa; tính vào số ngày của tuần.
  */
 export function buildSchedule(ym: string, emps: SchedEmp[], vac: Record<string, Set<string>>, prev: PrevShift[],
-  o: { from?: string; off?: Record<string, Set<string>>; closed?: string[]; autoVac?: Record<string, number>; fixed?: FixedShift[]; special?: Record<string, { from: string; to: string }> } = {}): SchedResult {
+  o: { sunYear?: Record<string, number>; from?: string; off?: Record<string, Set<string>>; closed?: string[]; autoVac?: Record<string, number>; fixed?: FixedShift[]; special?: Record<string, { from: string; to: string }> } = {}): SchedResult {
   const from = o.from, off = o.off || {}, closedSet = new Set(o.closed || [])
   const isClosed = (d: string) => closedSet.has(d)
   // Giờ mở cửa ngắn: khung [a, b] phút
@@ -222,7 +246,10 @@ export function buildSchedule(ym: string, emps: SchedEmp[], vac: Record<string, 
       perEmp[e.id].need += need + fx.length
       const opts = shiftOptions(e.hours)
       if (!opts.length) { warnings.push(`${e.name}: không có ca cho ${e.hours} giờ/ngày`); continue }
-      const sunMax = e.sun === 'keine' ? 0 : e.sun === 'max. 1' ? 1 : e.sun === 'max. 2' ? 2 : 99
+      // Từ 2027: hạn mức năm (đã làm từ đầu năm trước tháng này trong o.sunYear); tháng trước 2027: quy tắc tháng
+      const yearRule = Number(ym.slice(0, 4)) >= SUN_YEAR_FROM
+      const yearCap = yearRule ? sunAllowedThrough(last, e.entry, e.exit) - (o.sunYear?.[e.id] || 0) : Infinity
+      const sunMax = e.sun === 'keine' ? 0 : Math.min(yearCap, yearRule ? 99 : e.sun === 'max. 1' ? 1 : e.sun === 'max. 2' ? 2 : 99)
       const place = (d: string, s: Tpl) => {
         W.set(d, s); for (let i = 0; i < SLOTS; i++) if (covers(s, i)) cov[d][i]++
         const ist = s.b - s.a - (s.pa != null ? s.pb! - s.pa : 0)
@@ -235,7 +262,7 @@ export function buildSchedule(ym: string, emps: SchedEmp[], vac: Record<string, 
       // "jeden Sonntag": Chủ nhật trước
       if (e.sun === 'jeden') {
         const su = pool.find((d) => weekday(d) === 0)
-        if (su && left > 0 && runOk(e, su)) {
+        if (su && left > 0 && runOk(e, su) && (sunCount[e.id] || 0) < sunMax) {
           const best = optsFor(su, opts, e.hours).filter((s) => restOk(e, su, s)).sort((a, b) => gain(su, b) - gain(su, a))[0]
           if (best) { place(su, best); left-- }
         }
