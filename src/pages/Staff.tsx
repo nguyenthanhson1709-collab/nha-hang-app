@@ -10,7 +10,7 @@ import { Sheet, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { LangSwitch } from '../components/LangSwitch'
 import { dropProps } from '../lib/drop'
 import type { SlipResult } from '../lib/payslipImport'
-import { breakMonths, fmtMonths, missingMonths } from '../lib/slipHistory'
+import { fmtMonths, missingMonths } from '../lib/slipHistory'
 import { baseSalary, empTypeOf, monthEnd, splitName } from '../lib/payslip'
 import { uploadHrFile } from '../lib/hr'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
@@ -405,7 +405,6 @@ export default function Staff() {
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="t">{e.personnel_no ? `${e.personnel_no} · ` : ''}{fullName(e) || '—'}{!isActive(e) && <span className="tag err" style={{ marginLeft: 6 }}>{T('Đã nghỉ', 'Ausgeschieden')}</span>}</div>
                     <div className="small">{e.entry_date ? <>{T('Thiếu', 'Fehlt')} {m.length} {T('tháng', 'Monat(e)')}: {fmtMonths(m)}</> : T('Chưa có ngày vào làm trong hồ sơ', 'Kein Eintrittsdatum in der Akte')}</div>
-                    {(() => { const b = breakMonths(e, slipHave!.have.get(e.id) || new Set(), slipHave!.upTo!); return b.length > 0 && <div className="small muted">{T('Nghỉ giữa chừng (không tính)', 'Unterbrechung (nicht gezählt)')}: {fmtMonths(b)}</div> })()}
                   </div>
                 </button>
               ))}
