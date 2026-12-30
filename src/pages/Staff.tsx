@@ -62,6 +62,7 @@ export default function Staff() {
   const [slipHave, setSlipHave] = useState<{ have: Map<string, Set<string>>; upTo: string | null; docs: { id: string; employee_id: string; ym: string; path: string }[] } | null>(null)
   const [fixing, setFixing] = useState<string | null>(null)
   const [showMiss, setShowMiss] = useState(false)
+  const [okTick, setOkTick] = useState(0)
 
   const load = () => {
     supabase.from('nh_employees').select('*').eq('restaurant_id', rid).order('last_name').order('first_name')
@@ -248,20 +249,42 @@ export default function Staff() {
     return res
   }
   // Bảng lương có tháng TRƯỚC ngày vào làm của người được gắn: có thể bị gắn nhầm (bảng lương cũ trùng Pers.-Nr.)
-  const suspect = !slipHave ? [] : slipHave.docs.filter((d) => { const e = all.find((x) => x.id === d.employee_id); return !!e?.entry_date && d.ym < e.entry_date.slice(0, 7) })
+  // Phiếu đã kiểm tra là đúng người: nhớ trong trình duyệt (kèm ngày Eintritt in trên phiếu)
+  const okKey = (id: string) => `nh-slip-ok:${id}`
+  const okEntry = (id: string) => { const v = localStorage.getItem(okKey(id)); return v == null ? undefined : v } // '' = đúng người, không có Eintritt
+  void okTick
+  const early = !slipHave ? [] : slipHave.docs.filter((d) => { const e = all.find((x) => x.id === d.employee_id); return !!e?.entry_date && d.ym < e.entry_date.slice(0, 7) })
+  const suspect = early.filter((d) => okEntry(d.id) === undefined)
+  // Đúng người nhưng hồ sơ ghi ngày vào làm muộn hơn bảng lương (vd. đổi sang GmbH 02/2026): đề nghị lấy ngày theo bảng lương
+  const entryFix = (() => {
+    const m = new Map<string, { e: Row; date: string }>()
+    for (const d of early) {
+      const v = okEntry(d.id)
+      if (v === undefined) continue
+      const e = all.find((x) => x.id === d.employee_id)!
+      const date = v || `${d.ym}-01`
+      if (date < (e.entry_date || '9999') && (!m.has(e.id) || date < m.get(e.id)!.date)) m.set(e.id, { e, date })
+    }
+    return [...m.values()]
+  })()
+  async function applyEntryFix() {
+    for (const x of entryFix) await supabase.from('nh_employees').update({ entry_date: x.date }).eq('id', x.e.id)
+    toast(T(`Đã cập nhật ngày vào làm cho ${entryFix.length} người`, `Eintritt für ${entryFix.length} Mitarbeiter aktualisiert`))
+    load()
+  }
   async function fixSuspect() {
     setFixing('…')
     const { readPayslips, sameName, matchEmployee } = await import('../lib/payslipImport')
     const toCreate: SlipResult[] = [], drop: string[] = []
-    let moved = 0, ok = 0, i = 0
+    let moved = 0, ok = 0, i = 0, fail = 0
     for (const d of suspect) {
       setFixing(`${++i} / ${suspect.length}`)
       const e = all.find((x) => x.id === d.employee_id)!
       const { data } = await supabase.storage.from(HR_BUCKET).download(d.path)
-      if (!data) continue
+      if (!data) { fail++; continue }
       const sl = (await readPayslips([new File([data], 'slip.pdf', { type: 'application/pdf' })]).catch(() => [])).find((s) => s.p.period === d.ym)
-      if (!sl) continue
-      if (sameName(`${e.first_name} ${e.last_name}`, sl.p.name)) { ok++; continue }
+      if (!sl) { fail++; continue }
+      if (sameName(`${e.first_name} ${e.last_name}`, sl.p.name)) { ok++; localStorage.setItem(okKey(d.id), sl.p.entry || ''); continue }
       const to = matchEmployee(all.filter((x) => x.id !== e.id), sl.p.pnr, sl.p.name, true)
       if (to) { const { error } = await supabase.from('nh_employee_docs').update({ employee_id: to.id }).eq('id', d.id); if (!error) moved++; continue }
       toCreate.push({ file: d.path, period: sl.p.period, name: sl.p.name, pnr: sl.p.pnr, status: 'nomatch', slip: sl }); drop.push(d.id)
@@ -272,8 +295,8 @@ export default function Staff() {
       if (done.length) await supabase.from('nh_employee_docs').delete().in('id', done)
       setImp({ busy: false, prog: '', res })
     }
-    setFixing(null)
-    toast(T(`Đã chuyển ${moved} phiếu sang đúng người, tạo hồ sơ cho ${toCreate.length} phiếu, ${ok} phiếu đúng người (vào làm lại).`, `${moved} verschoben, ${toCreate.length} neu angelegt, ${ok} korrekt.`))
+    setFixing(null); setOkTick((x) => x + 1)
+    toast(T(`Kiểm tra xong: ${ok} phiếu đúng người, ${moved} phiếu chuyển sang đúng người, ${toCreate.length} phiếu tạo hồ sơ mới${fail ? `, ${fail} phiếu không đọc được` : ''}.`, `${ok} korrekt, ${moved} verschoben, ${toCreate.length} neu angelegt${fail ? `, ${fail} unlesbar` : ''}.`))
     load()
   }
   const exitTodo = slipHave ? exitPlan(all, slipHave) : []
@@ -331,6 +354,12 @@ export default function Staff() {
             {exitTodo.some((x) => !x.exit) && T(`, ${exitTodo.filter((x) => !x.exit).length} người có bảng lương sau ngày nghỉ`, `, ${exitTodo.filter((x) => !x.exit).length} mit Abrechnung nach Austritt`)}
             : {exitTodo.map((x) => `${fullName(x.e)}${x.exit ? ` (${dmy(x.exit)})` : ''}`).join(', ')}.{' '}
             <button className="btn" onClick={async () => { await applyExits(exitTodo); load() }}>{T('Cập nhật theo bảng lương', 'Laut Abrechnungen übernehmen')}</button>
+          </div>
+        )}
+        {entryFix.length > 0 && (
+          <div className="alert warn" style={{ margin: 0 }}>
+            {T(`${entryFix.length} người có bảng lương từ trước ngày vào làm ghi trong hồ sơ`, `${entryFix.length} Mitarbeiter mit Abrechnungen vor dem Eintritt laut Akte`)}: {entryFix.map((x) => `${fullName(x.e)} (${dmy(x.e.entry_date)} → ${dmy(x.date)})`).join(', ')}.{' '}
+            <button className="btn" onClick={applyEntryFix}>{T('Lấy ngày vào làm theo bảng lương', 'Eintritt laut Abrechnung übernehmen')}</button>
           </div>
         )}
         {suspect.length > 0 && (
