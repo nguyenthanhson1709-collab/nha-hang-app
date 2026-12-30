@@ -313,6 +313,14 @@ export default function Staff() {
     load()
   }
   const exitTodo = slipHave ? exitPlan(all, slipHave) : []
+  // Mã nhân viên còn trống từ 1 đến mã lớn nhất (người chưa có hồ sơ / chưa tải bảng lương)
+  const pnrGaps = (() => {
+    const ns = new Set(all.map((e) => (e.personnel_no && /^\d+$/.test(e.personnel_no) ? Number(e.personnel_no) : 0)).filter((n) => n > 0 && n < 100000))
+    const max = Math.max(0, ...ns)
+    const out: number[] = []
+    for (let i = 1; i < max; i++) if (!ns.has(i)) out.push(i)
+    return out
+  })()
   const missing = !slipHave?.upTo ? [] : all
     .map((e) => ({ e, m: missingMonths(e, slipHave.have.get(e.id) || new Set(), slipHave.upTo!) }))
     .filter((x) => x.m.length || !x.e.entry_date)
@@ -379,6 +387,11 @@ export default function Staff() {
           <div className="alert warn" style={{ margin: 0 }}>
             ⚠ {T(`${suspect.length} bảng lương có tháng trước ngày vào làm của người được gắn, có thể bị gắn nhầm người (bảng lương cũ trùng mã nhân viên).`, `${suspect.length} Abrechnungen liegen vor dem Eintritt der zugeordneten Person (evtl. falsch zugeordnet).`)}{' '}
             <button className="btn" disabled={!!fixing} onClick={fixSuspect}>{fixing ? `${T('Đang kiểm tra', 'Prüfe')} ${fixing}` : T('Kiểm tra và sửa', 'Prüfen und korrigieren')}</button>
+          </div>
+        )}
+        {list && pnrGaps.length > 0 && (
+          <div className="alert warn" style={{ margin: 0 }}>
+            {T(`Chưa có hồ sơ cho ${pnrGaps.length} mã nhân viên`, `Keine Akte für ${pnrGaps.length} Personal-Nr.`)}: {pnrGaps.map((n) => String(n).padStart(5, '0')).join(', ')}
           </div>
         )}
         {missing.length > 0 && (
