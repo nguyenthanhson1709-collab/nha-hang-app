@@ -24,7 +24,7 @@ import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
 import { asOfMonth, FIELD_LABEL, isMoney, loadChanges, type EmpChange } from '../lib/empChanges'
 import { nachtrag, NoTemplate } from '../lib/hrNachtrag'
-import { fmtMonths, isRealSlip, latestSlipMonth, missingMonths, nachtragItems, slipPays, type NachtragItem } from '../lib/slipHistory'
+import { breakMonths, fmtMonths, isRealSlip, latestSlipMonth, missingMonths, nachtragItems, slipPays, type NachtragItem } from '../lib/slipHistory'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
 
@@ -542,7 +542,9 @@ export default function EmployeePage() {
   // ===== Giấy tờ
   const slips = docs.filter((d) => d.kind === 'payslip').sort((a, b) => (b.period || b.created_at).localeCompare(a.period || a.created_at))
   const personalDocs = docs.filter((d) => d.kind !== 'payslip')
-  const missSlips = slipUpTo ? missingMonths(e, new Set(docs.filter(isRealSlip).map((d) => d.period!.slice(0, 7))), slipUpTo) : []
+  const slipSet = new Set(docs.filter(isRealSlip).map((d) => d.period!.slice(0, 7)))
+  const missSlips = slipUpTo ? missingMonths(e, slipSet, slipUpTo) : []
+  const breakSlips = slipUpTo ? breakMonths(e, slipSet, slipUpTo) : []
   const docTitle = (d: EmpDoc) => d.kind === 'payslip' && d.period ? `${T('Bảng lương', 'Lohnabrechnung')} ${d.period.slice(5, 7)}/${d.period.slice(0, 4)}` : d.kind === 'other' ? (d.title || '') : DOC_KINDS[d.kind][li]
   const viewFile = async (path: string, title: string, slip = false) => {
     setBusy(true)
@@ -989,6 +991,7 @@ export default function EmployeePage() {
       {uploadBox}
       {folder(T('Giấy tờ cá nhân', 'Persönliche Dokumente'), personalDocs, true)}
       {missSlips.length > 0 && <div className="alert warn small" style={{ margin: '8px 0' }}>⚠ {T('Thiếu bảng lương', 'Fehlende Lohnabrechnungen')}: {fmtMonths(missSlips)}</div>}
+      {breakSlips.length > 0 && <div className="small muted" style={{ margin: '4px 0 8px' }}>{T('Nghỉ giữa chừng (không có bảng lương)', 'Unterbrechung (keine Abrechnung)')}: {fmtMonths(breakSlips)}</div>}
       {folder(T('Bảng lương', 'Lohnabrechnungen'), slips, false, true)}
     </Group>
   )
