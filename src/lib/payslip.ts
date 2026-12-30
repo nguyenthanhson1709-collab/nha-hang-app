@@ -46,7 +46,7 @@ const text = (r: Row | undefined) => (r ? r.items.map((i) => i.s.trim()).join(' 
 /** Trả null nếu trang không phải bảng lương DATEV */
 export function parsePayslip(items: TextItem[]): Payslip | null {
   const all = items.map((i) => i.s).join(' ')
-  if (!/Abrechnung der Brutto\/Netto-Bez/.test(all)) return null
+  if (!/Abrechnung der Brutto\/Netto-Bez/.test(all)) return /Abrechnung der Brutto-Netto-Bez/.test(all) ? parseOld(items) : null
   const rows = toRows(items)
   const find = (re: RegExp) => rows.find((r) => r.items.some((i) => re.test(i.s)))
   const findItem = (re: RegExp) => items.find((i) => re.test(i.s))
@@ -171,4 +171,61 @@ export function hourlyOf(p: Payslip): number | null {
 export function monthEnd(period: string) {
   const [y, m] = period.split('-').map(Number)
   return `${period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
+}
+
+// ===== Mẫu DATEV cũ (Lohn und Gehalt, ~2019): "Abrechnung der Brutto-Netto-Bezüge", tháng in ở góc phải ("Februar 2019"),
+// nhãn và số nằm cùng dòng ("Pers.-Nr. 3", "Eintritt 01.02.2019"), số tiền có " EUR". Người dùng gửi mẫu 30.12.2026.
+const dmy10 = (s: string | null | undefined) => { const m = s?.match(/^(\d{2})\.(\d{2})\.(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null }
+const eurNum = (s: string | null | undefined) => deNum(s?.replace(/\s*EUR$/, '').trim())
+function parseOld(items: TextItem[]): Payslip | null {
+  const rows = toRows(items)
+  const lines = rows.map((r) => text(r))
+  const all = lines.join('\n')
+  const g = (re: RegExp) => (all.match(re) || [])[1] || null
+  const per = all.match(/(Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s+((?:19|20)\d{2})/)
+  const pnr = g(/Pers\.-Nr\.\s+(\d+)/)
+  if (!pnr || !per) return null
+  const period = `${per[2]}-${String(MONTHS[per[1]]).padStart(2, '0')}`
+  const tc = g(/St\.\s?Kl\.[^\n]*?Kinder\s+(\d)/)
+  // Ô ngay dưới nhãn (Gesamtbrutto, Nettoentgelt, Auszahlungsbetrag bên phải)
+  const below = (re: RegExp) => {
+    const hs = items.filter((i) => re.test(i.s.trim()))
+    const h = hs.sort((a, b) => b.x - a.x)[0]
+    if (!h) return null
+    const v = items.filter((i) => i.y < h.y - 2 && i.y > h.y - 40 && Math.abs(i.x - h.x) < 120 && /[\d.]+,\d\d/.test(i.s)).sort((a, b) => b.y - a.y)[0]
+    return v ? eurNum(v.s.match(/-?[\d.]+,\d\d-?(\s*EUR)?/)?.[0] || null) : null
+  }
+  // Người nhận: các dòng bên trái dưới "persönlich / vertraulich"
+  const pv = items.find((i) => /pers.nlich\s*\/\s*vertraulich/i.test(i.s))
+  const lohnY = items.find((i) => /^Lohnart$/.test(i.s.trim()))?.y ?? -1
+  const addr = pv ? rows.filter((r) => r.y < pv.y - 3 && r.y > Math.max(pv.y - 140, lohnY + 3))
+    .map((r) => r.items.filter((i) => i.x < pv.x + 200).map((i) => i.s.trim()).join(' ').trim())
+    .filter((s) => s && !/^(Herrn?|Frau)$/.test(s)) : []
+  const emp = items.find((i) => /^-\S/.test(i.s.trim()) && (!pv || i.y > pv.y))
+  // Lohnarten: giữa dòng tiêu đề "Lohnart … Betrag" và "Steuer / Sozialversicherung"
+  const hdr = items.find((i) => /^Lohnart$/.test(i.s.trim()))
+  const end = items.find((i) => /^Steuer\s*\/\s*Sozialversicherung$/.test(i.s.trim()))
+  const xMenge = items.find((i) => /bezahlte Menge/.test(i.s))?.x ?? 300
+  const xFaktor = items.find((i) => /^Faktor$/.test(i.s.trim()))?.x ?? 350
+  const xZu = items.find((i) => /Zuschlag$/.test(i.s.trim()))?.x ?? 385
+  const lohnarten: Lohnart[] = []
+  if (hdr) for (const r of rows) {
+    if (r.y >= hdr.y - 3 || (end && r.y <= end.y + 3)) continue
+    const s = text(r)
+    const m = s.match(/^(\d{1,4})\s+(.+?)(?:\s{2}|$)/)
+    if (!m) continue
+    const at = (a: number, b: number) => r.items.find((i) => i.x >= a && i.x < b && /\d/.test(i.s))?.s.trim() || null
+    const money = r.items.filter((i) => /[\d.]+,\d\d(-)?(\s*EUR)?$/.test(i.s.trim())).pop()
+    lohnarten.push({ la: m[1], name: m[2].trim(), unit: null, qty: deNum(at(xMenge - 5, xFaktor - 5)), factor: deNum(at(xFaktor - 5, xZu - 5)), amount: eurNum(money?.s.trim()) })
+  }
+  const out = {
+    mandant: null, pnr, period, employer: emp ? emp.s.trim().replace(/^-/, '').trim() : null,
+    name: addr[0] || '', address: addr.slice(1).join(', ') || null,
+    birth: dmy10(g(/Geb\.\s?datum\s+(\d{2}\.\d{2}\.\d{4})/)), taxClass: tc ? Number(tc) : null, childAllowance: null,
+    svNo: g(/SV-Nummer\s+(\d{8}[A-Z]\d{3})/), health: g(/Kasse\s+(.+?)\s{2,}St\.\s?Kl/) || g(/Kasse\s+([^\n]+?)\s*$/m), pgrs: g(/Personengruppe\s+(\d{3})/),
+    entry: dmy10(g(/Eintritt\s+(\d{2}\.\d{2}\.\d{4})/)), exit: dmy10(g(/Austritt\s+(\d{2}\.\d{2}\.\d{4})/)), taxId: g(/Steuer\s?ID\s?Nr\.?\s+(\d{11})/),
+    gross: below(/^Gesamtbrutto$/), net: below(/^Nettoentgelt$/), payout: below(/^Auszahlungsbetrag$/),
+    bank: g(/Bank:\s+([^\n]+)/), ibanMasked: g(/IBAN:\s+([A-Z]{2}\d{2}[^\n]*)/), lohnarten,
+  }
+  return out as Payslip
 }
