@@ -95,7 +95,7 @@ function paragraphs(xml: string): Para[] {
 }
 
 /** Dựng PDF A4 từ nội dung hợp đồng (Arial ~ Helvetica, lề 25 mm như mẫu), khối chữ ký có con dấu và chữ ký của quán */
-function docxToPdf(xml: string, stamp: string | null, sign: string | null): Blob {
+export function docxToPdf(xml: string, stamp: string | null, sign: string | null): Blob {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true })
   const W = 210, H = 297, L = 25, R = 25, TOP = 25, BOT = 22, CW = W - L - R
   const PT = 0.3528

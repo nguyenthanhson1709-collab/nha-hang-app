@@ -22,7 +22,8 @@ import PdfSheet from '../components/PdfSheet'
 import { SignaturePad } from '../components/SignaturePad'
 import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
-import { FIELD_LABEL, isMoney, loadChanges, type EmpChange } from '../lib/empChanges'
+import { asOfMonth, FIELD_LABEL, isMoney, loadChanges, type EmpChange } from '../lib/empChanges'
+import { nachtrag, NoTemplate } from '../lib/hrNachtrag'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
 
@@ -108,6 +109,7 @@ export default function EmployeePage() {
   const [docs, setDocs] = useState<EmpDoc[]>([])
   const [contracts, setContracts] = useState<(EmpContract & { id: string })[]>([])
   const [changes, setChanges] = useState<EmpChange[]>([])
+  const [anrede, setAnrede] = useState<'Herr' | 'Frau'>('Herr')
   const [pending, setPending] = useState<Pending[]>([])
   const [photoUrl, setPhotoUrl] = useState('')
   const [busy, setBusy] = useState(false)
@@ -144,6 +146,11 @@ export default function EmployeePage() {
       supabase.from('nh_absences').select('id,kind,from_date,to_date,note').eq('employee_id', eid!).order('from_date', { ascending: false }),
     ])
     loadChanges(rid!, eid!).then(setChanges)
+    // Anrede lấy từ Lịch làm nhân viên (tháng gần nhất có ghi)
+    supabase.from('nh_staff_month').select('ym,data').eq('employee_id', eid!).order('ym', { ascending: false }).limit(24).then(({ data }) => {
+      const a = (data || []).map((r: { data: Record<string, string> | null }) => r.data?.anrede).find(Boolean)
+      if (a === 'Frau' || a === 'Herr') setAnrede(a)
+    })
     setDocs((d.data || []) as EmpDoc[]); setContracts((c.data || []) as never); setAbs((a.data || []) as Absence[]); setDocsReady(true)
   }
   useEffect(() => {
@@ -783,6 +790,20 @@ export default function EmployeePage() {
     } catch (x) { toast(errMsg(x)) }
     setBusy(false)
   }
+  /** Nachtrag zum Arbeitsvertrag cho thay đổi bắt đầu ngày `date` (ngày viết = ngày bắt đầu) */
+  async function doNachtrag(date: string) {
+    setBusy(true)
+    try {
+      const at = asOfMonth({ ...e!, id: eid! } as Employee & { id: string }, date.slice(0, 7), changes)
+      const vc = changes.find((c) => c.valid_from === date && c.field === 'vacation_year')
+      const vacation = vc ? vc.new_value : at.vacation_days ?? at.vacation_year ?? null
+      const since = contracts.map((c) => c.start_date).filter((d): d is string => !!d && d < date).sort().at(-1) ?? e!.entry_date ?? null
+      const { docx, pdf } = await nachtrag(rid!, at, { date, since, anrede, vacation })
+      const base = `Nachtrag_${e!.last_name}_${e!.first_name}_${date}`.replace(/\s+/g, '_')
+      setPv({ title: 'Nachtrag zum Arbeitsvertrag', pdf, docx, base, kind: 'contract' })
+    } catch (x) { toast(x instanceof NoTemplate ? T('Chưa có mẫu Nachtrag: tải mẫu lên ở Xếp lịch → Lịch làm nhân viên.', 'Keine Nachtrag-Vorlage: unter Dienstplan → Mitarbeiterliste hochladen.') : errMsg(x)) }
+    setBusy(false)
+  }
   async function doBestaetigung() {
     if (!ab) return
     setBusy(true)
@@ -846,7 +867,11 @@ export default function EmployeePage() {
               <div className="list">
                 {[...new Set(changes.map((c) => c.valid_from))].sort().reverse().map((d) => (
                   <div key={d} className="it" style={{ display: 'block' }}>
-                    <div className="t">{T('Áp dụng từ', 'Gültig ab')} {dmy(d)}</div>
+                    <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+                      <div className="t grow">{T('Áp dụng từ', 'Gültig ab')} {dmy(d)}</div>
+                      <select value={anrede} onChange={(ev) => setAnrede(ev.target.value as 'Herr' | 'Frau')} style={{ width: 'auto' }} aria-label="Anrede"><option>Herr</option><option>Frau</option></select>
+                      <button className="pc-edit" disabled={busy} onClick={() => doNachtrag(d)}>📄 Nachtrag</button>
+                    </div>
                     {changes.filter((c) => c.valid_from === d).map((c) => {
                       const f = (x: number | null) => x == null ? '—' : isMoney(c.field) ? eur(x) : String(x).replace('.', ',')
                       return <div key={c.field} className="small">{FIELD_LABEL[c.field][li]}: <span className="muted">{f(c.old_value)}</span> → <b>{f(c.new_value)}</b></div>
