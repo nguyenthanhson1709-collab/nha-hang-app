@@ -98,7 +98,31 @@ export default function Staff() {
       }
       if (!data || data.length < 1000) break
     }
-    setSlipHave({ have, upTo, docs })
+    const v = { have, upTo, docs }
+    setSlipHave(v)
+    return v
+  }
+  /** Không còn bảng lương đến tháng mới nhất của quán = đã nghỉ (ngày nghỉ = cuối tháng của bảng lương cuối cùng,
+   *  hoặc Austritt trên bảng lương). Có bảng lương SAU ngày nghỉ = vẫn đang làm (bỏ ngày nghỉ). Áp cho mọi nhân viên. */
+  const exitPlan = (rows: Row[], sh: { have: Map<string, Set<string>>; upTo: string | null }, res: SlipResult[] = []) => {
+    const out: { e: Row; exit: string | null }[] = []
+    if (!sh.upTo) return out
+    for (const e of rows) {
+      const ms = [...(sh.have.get(e.id) || [])].sort()
+      const last = ms.at(-1)
+      if (!last) continue
+      const aus = res.filter((x) => x.eid === e.id && x.slip?.p.exit && x.period === last).map((x) => x.slip!.p.exit!)[0]
+      if (e.exit_date) { if (last > e.exit_date.slice(0, 7) && !aus) out.push({ e, exit: null }); continue }
+      if (e.entry_date && e.entry_date.slice(0, 7) > last) continue
+      if (aus) out.push({ e, exit: aus })
+      else if (last < sh.upTo) out.push({ e, exit: monthEnd(last) })
+    }
+    return out
+  }
+  async function applyExits(plan: { e: Row; exit: string | null }[]) {
+    for (const x of plan) await supabase.from('nh_employees').update({ exit_date: x.exit }).eq('id', x.e.id)
+    const left = plan.filter((x) => x.exit).length, back = plan.length - left
+    if (plan.length) toast(T(`${left} người chuyển sang Đã nghỉ${back ? `, ${back} người trở lại Đang làm` : ''} theo bảng lương.`, `${left} als ausgeschieden markiert${back ? `, ${back} wieder aktiv` : ''}.`))
   }
   useEffect(() => { if (rid) load() }, [rid]) // eslint-disable-line
   useEffect(() => { const el = document.getElementById('root'); el?.classList.add('xwide'); return () => el?.classList.remove('xwide') }, [])
@@ -172,6 +196,9 @@ export default function Staff() {
       // Người chưa có hồ sơ (người cũ): tự tạo hồ sơ rồi lưu phiếu (người dùng 30.12.2026)
       if (res.some((x) => x.status === 'nomatch')) res = await createFromSlips(res)
       setImp({ busy: false, prog: '', res })
+      // Mọi nhân viên (cũ và sau này): hết bảng lương → Đã nghỉ
+      const { data: rows } = await supabase.from('nh_employees').select('*').eq('restaurant_id', rid)
+      await applyExits(exitPlan((rows || []) as Row[], await loadSlips(), res))
       load()
     } catch (x) { toast(errMsg(x)); setImp({ busy: false, prog: '', res: null }) }
   }
@@ -249,6 +276,7 @@ export default function Staff() {
     toast(T(`Đã chuyển ${moved} phiếu sang đúng người, tạo hồ sơ cho ${toCreate.length} phiếu, ${ok} phiếu đúng người (vào làm lại).`, `${moved} verschoben, ${toCreate.length} neu angelegt, ${ok} korrekt.`))
     load()
   }
+  const exitTodo = slipHave ? exitPlan(all, slipHave) : []
   const missing = !slipHave?.upTo ? [] : all
     .map((e) => ({ e, m: missingMonths(e, slipHave.have.get(e.id) || new Set(), slipHave.upTo!) }))
     .filter((x) => x.m.length || !x.e.entry_date)
@@ -297,6 +325,14 @@ export default function Staff() {
           </div>
         )}
 
+        {exitTodo.length > 0 && (
+          <div className="alert warn" style={{ margin: 0 }}>
+            {T(`${exitTodo.filter((x) => x.exit).length} người không còn bảng lương đến ${slipHave!.upTo!.slice(5)}/${slipHave!.upTo!.slice(0, 4)} nhưng vẫn ở Đang làm`, `${exitTodo.filter((x) => x.exit).length} ohne Abrechnung bis ${slipHave!.upTo!.slice(5)}/${slipHave!.upTo!.slice(0, 4)}, noch aktiv`)}
+            {exitTodo.some((x) => !x.exit) && T(`, ${exitTodo.filter((x) => !x.exit).length} người có bảng lương sau ngày nghỉ`, `, ${exitTodo.filter((x) => !x.exit).length} mit Abrechnung nach Austritt`)}
+            : {exitTodo.map((x) => `${fullName(x.e)}${x.exit ? ` (${dmy(x.exit)})` : ''}`).join(', ')}.{' '}
+            <button className="btn" onClick={async () => { await applyExits(exitTodo); load() }}>{T('Cập nhật theo bảng lương', 'Laut Abrechnungen übernehmen')}</button>
+          </div>
+        )}
         {suspect.length > 0 && (
           <div className="alert warn" style={{ margin: 0 }}>
             ⚠ {T(`${suspect.length} bảng lương có tháng trước ngày vào làm của người được gắn, có thể bị gắn nhầm người (bảng lương cũ trùng mã nhân viên).`, `${suspect.length} Abrechnungen liegen vor dem Eintritt der zugeordneten Person (evtl. falsch zugeordnet).`)}{' '}
