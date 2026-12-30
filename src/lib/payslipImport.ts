@@ -1,7 +1,7 @@
 // Đọc bảng lương DATEV (PDF hoặc ZIP) trong trình duyệt, dùng để tự điền form Nhân viên mới
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
-import { parsePayslip, type Payslip, type TextItem } from './payslip'
+import { nameKey, parsePayslip, type Payslip, type TextItem } from './payslip'
 
 export type Slip = { p: Payslip; blob: Blob; file: string }
 
@@ -60,6 +60,24 @@ export async function readPayslips(files: File[]): Promise<Slip[]> {
   return out.sort((a, b) => a.p.period.localeCompare(b.p.period))
 }
 
+type EmpLite = { id: string; first_name: string; last_name: string; personnel_no?: string | null }
+/** Cùng một người: họ tên giống hệt (không kể dấu, thứ tự) hoặc tên này nằm trọn trong tên kia ("Anh Tai Nguyen" / "Anh Tai Davis Nguyen") */
+export function sameName(a: string, b: string) {
+  const ta = nameKey(a).split(' ').filter(Boolean), tb = nameKey(b).split(' ').filter(Boolean)
+  if (!ta.length || !tb.length) return false
+  const [s, l] = ta.length <= tb.length ? [ta, tb] : [tb, ta]
+  return s.length >= 2 && s.every((t) => l.includes(t))
+}
+/** Gắn bảng lương vào nhân viên. Mẫu DATEV hiện tại: theo Personal-Nr. như trước. Mẫu cũ (strict): theo Personal-Nr. CHỈ khi họ tên cũng khớp (bảng lương cũ, Mandant khác, số có thể trùng
+ *  với người khác), không thì theo họ tên. */
+export function matchEmployee<E extends EmpLite>(employees: E[], pnr: string, name: string, strict = true): E | undefined {
+  const num = (s: string | null | undefined) => (s && /^\d+$/.test(s) ? Number(s) : null)
+  const full = (e: E) => `${e.first_name} ${e.last_name}`
+  const byNr = employees.find((e) => num(e.personnel_no) != null && num(e.personnel_no) === num(pnr))
+  if (byNr && (!strict || !name.trim() || sameName(full(byNr), name))) return byNr
+  return employees.find((e) => nameKey(full(e)) === nameKey(name)) || employees.find((e) => sameName(full(e), name))
+}
+
 export type SlipResult = { file: string; period: string; name: string; pnr: string; status: 'saved' | 'exists' | 'nomatch' | 'error'; eid?: string; slip?: Slip; employee?: string; msg?: string }
 
 /** Tải bảng lương hằng tháng: mỗi phiếu tự gắn vào đúng nhân viên (theo Personal-Nr., không có thì theo họ tên).
@@ -72,11 +90,7 @@ export async function importMonthlyPayslips(
 ): Promise<SlipResult[]> {
   const { supabase } = await import('./supabase')
   const { uploadHrFile } = await import('./hr')
-  const { nameKey } = await import('./payslip')
   const slips = await readPayslips(files)
-  const num = (s: string | null | undefined) => (s && /^\d+$/.test(s) ? Number(s) : null)
-  const byPnr = new Map(employees.filter((e) => num(e.personnel_no) != null).map((e) => [num(e.personnel_no)!, e]))
-  const byName = new Map(employees.map((e) => [nameKey(`${e.first_name} ${e.last_name}`), e]))
   const { data: have } = await supabase.from('nh_employee_docs').select('employee_id, period, title').eq('restaurant_id', rid).eq('kind', 'payslip')
   // Quittung lương tiền mặt cũng lưu kind 'payslip' nhưng không phải bảng lương
   const seen = new Set((have || []).filter((d) => !/^Quittung/i.test(d.title || '')).map((d) => `${d.employee_id}|${d.period}`))
@@ -85,7 +99,7 @@ export async function importMonthlyPayslips(
   for (const s of slips) {
     onProgress?.(i++, slips.length)
     const base = { file: s.file, period: s.p.period, name: s.p.name, pnr: s.p.pnr }
-    const e = byPnr.get(num(s.p.pnr) ?? -1) || byName.get(nameKey(s.p.name))
+    const e = matchEmployee(employees, s.p.pnr, s.p.name, !!s.p.old)
     if (!e) { out.push({ ...base, status: 'nomatch' }); continue }
     const who = [e.last_name, e.first_name].filter(Boolean).join(', ')
     const key = `${e.id}|${s.p.period}`

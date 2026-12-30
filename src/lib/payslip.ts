@@ -10,6 +10,8 @@ export interface Payslip {
   entry: string | null; exit: string | null; taxId: string | null
   gross: number | null; net: number | null; payout: number | null; bank: string | null; ibanMasked: string | null
   lohnarten: Lohnart[]
+  /** đọc từ mẫu DATEV cũ (~2019) */
+  old?: boolean
 }
 
 const MONTHS: Record<string, number> = { Januar: 1, Februar: 2, 'März': 3, April: 4, Mai: 5, Juni: 6, Juli: 7, August: 8, September: 9, Oktober: 10, November: 11, Dezember: 12 }
@@ -225,7 +227,7 @@ function parseOld(items: TextItem[]): Payslip | null {
     svNo: g(/SV-Nummer\s+(\d{8}[A-Z]\d{3})/), health: g(/Kasse\s+(.+?)\s{2,}St\.\s?Kl/) || g(/Kasse\s+([^\n]+?)\s*$/m), pgrs: g(/Personengruppe\s+(\d{3})/),
     entry: dmy10(g(/Eintritt\s+(\d{2}\.\d{2}\.\d{4})/)), exit: dmy10(g(/Austritt\s+(\d{2}\.\d{2}\.\d{4})/)), taxId: g(/Steuer\s?ID\s?Nr\.?\s+(\d{11})/),
     gross: below(/^Gesamtbrutto$/), net: below(/^Nettoentgelt$/), payout: below(/^Auszahlungsbetrag$/),
-    bank: g(/Bank:\s+([^\n]+)/), ibanMasked: g(/IBAN:\s+([A-Z]{2}\d{2}[^\n]*)/), lohnarten,
+    bank: g(/Bank:\s+([^\n]+)/), ibanMasked: g(/IBAN:\s+([A-Z]{2}\d{2}[^\n]*)/), lohnarten, old: true,
   }
   return out as Payslip
 }

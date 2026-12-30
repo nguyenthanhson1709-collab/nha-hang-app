@@ -11,7 +11,7 @@ import { LangSwitch } from '../components/LangSwitch'
 import { dropProps } from '../lib/drop'
 import type { SlipResult } from '../lib/payslipImport'
 import { fmtMonths, missingMonths } from '../lib/slipHistory'
-import { baseSalary, empTypeOf, splitName } from '../lib/payslip'
+import { baseSalary, empTypeOf, monthEnd, splitName } from '../lib/payslip'
 import { uploadHrFile } from '../lib/hr'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
 
@@ -59,7 +59,8 @@ export default function Staff() {
   // Gửi thông tin giờ làm / lương cho từng nhân viên qua WhatsApp
   const [wa, setWa] = useState<Row | null>(null)
   // Bảng lương đã lưu theo nhân viên → báo tháng còn thiếu (từ ngày vào làm, cả người đã nghỉ)
-  const [slipHave, setSlipHave] = useState<{ have: Map<string, Set<string>>; upTo: string | null } | null>(null)
+  const [slipHave, setSlipHave] = useState<{ have: Map<string, Set<string>>; upTo: string | null; docs: { id: string; employee_id: string; ym: string; path: string }[] } | null>(null)
+  const [fixing, setFixing] = useState<string | null>(null)
   const [showMiss, setShowMiss] = useState(false)
 
   const load = () => {
@@ -82,20 +83,22 @@ export default function Staff() {
   }
   const loadSlips = async () => {
     const have = new Map<string, Set<string>>()
+    const docs: { id: string; employee_id: string; ym: string; path: string }[] = []
     let upTo: string | null = null
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from('nh_employee_docs').select('employee_id,period,title').eq('restaurant_id', rid).eq('kind', 'payslip').not('period', 'is', null).range(from, from + 999)
+      const { data, error } = await supabase.from('nh_employee_docs').select('id,employee_id,period,title,path').eq('restaurant_id', rid).eq('kind', 'payslip').not('period', 'is', null).range(from, from + 999)
       if (error) break
-      for (const d of (data || []) as { employee_id: string; period: string; title: string | null }[]) {
+      for (const d of (data || []) as { id: string; employee_id: string; period: string; title: string | null; path: string }[]) {
         if (/^Quittung/i.test(d.title || '')) continue
         const ym = d.period.slice(0, 7)
+        docs.push({ id: d.id, employee_id: d.employee_id, ym, path: d.path })
         if (!have.has(d.employee_id)) have.set(d.employee_id, new Set())
         have.get(d.employee_id)!.add(ym)
         if (!upTo || ym > upTo) upTo = ym
       }
       if (!data || data.length < 1000) break
     }
-    setSlipHave({ have, upTo })
+    setSlipHave({ have, upTo, docs })
   }
   useEffect(() => { if (rid) load() }, [rid]) // eslint-disable-line
   useEffect(() => { const el = document.getElementById('root'); el?.classList.add('xwide'); return () => el?.classList.remove('xwide') }, [])
@@ -165,29 +168,44 @@ export default function Staff() {
     setImp({ busy: true, prog: T('Đang đọc bảng lương…', 'Lohnabrechnungen werden gelesen…'), res: null })
     try {
       const { importMonthlyPayslips } = await import('../lib/payslipImport')
-      const res = await importMonthlyPayslips(rid!, all, files, (d, n) => setImp({ busy: true, prog: `${d} / ${n}`, res: null }))
+      let res = await importMonthlyPayslips(rid!, all, files, (d, n) => setImp({ busy: true, prog: `${d} / ${n}`, res: null }))
+      // Người chưa có hồ sơ (người cũ): tự tạo hồ sơ rồi lưu phiếu (người dùng 30.12.2026)
+      if (res.some((x) => x.status === 'nomatch')) res = await createFromSlips(res)
       setImp({ busy: false, prog: '', res })
-      loadSlips()
+      load()
     } catch (x) { toast(errMsg(x)); setImp({ busy: false, prog: '', res: null }) }
   }
-  /** Bảng lương của người chưa có hồ sơ (thường là người đã nghỉ): tạo hồ sơ từ bảng lương rồi lưu phiếu */
-  async function createFromSlips() {
-    const nm = (imp?.res || []).filter((x) => x.status === 'nomatch' && x.slip)
-    if (!nm.length) return
-    setImp({ busy: true, prog: T('Đang tạo hồ sơ…', 'Akten werden angelegt…'), res: imp!.res })
-    const groups = new Map<string, typeof nm>()
-    for (const x of nm) { const k = x.pnr || x.name; groups.set(k, [...(groups.get(k) || []), x]) }
-    const res = [...imp!.res!]
-    for (const g of groups.values()) {
-      const sl = g.map((x) => x.slip!).sort((a, b) => a.p.period.localeCompare(b.p.period))
+  /** Tạo hồ sơ từ bảng lương cho người chưa có, lưu phiếu. Không còn bảng lương đến tháng mới nhất của quán = đã nghỉ
+   *  (ngày nghỉ = Austritt trên bảng lương, không có thì ngày cuối tháng của bảng lương cuối cùng). */
+  async function createFromSlips(input: SlipResult[]): Promise<SlipResult[]> {
+    const res = [...input]
+    const nm = res.filter((x) => x.status === 'nomatch' && x.slip)
+    if (!nm.length) return res
+    setImp({ busy: true, prog: T('Đang tạo hồ sơ người cũ…', 'Akten werden angelegt…'), res: null })
+    const { latestSlipMonth } = await import('../lib/slipHistory')
+    const { sameName } = await import('../lib/payslipImport')
+    const upTo = [await latestSlipMonth(rid!), ...res.map((x) => x.period)].filter(Boolean).sort().at(-1)!
+    const groups: (typeof nm)[] = []
+    for (const x of nm) {
+      const g = groups.find((g) => (g[0].pnr === x.pnr && sameName(g[0].name, x.name)) || sameName(g[0].name, x.name))
+      if (g) g.push(x); else groups.push([x])
+    }
+    let gi = 0
+    for (const g of groups) {
+      setImp({ busy: true, prog: `${T('Đang tạo hồ sơ', 'Akten anlegen')} ${++gi} / ${groups.length}`, res: null })
+      // Mỗi tháng một phiếu (file có thể chứa trùng)
+      const sl = [...new Map(g.map((x) => [x.slip!.p.period, x.slip!])).values()].sort((a, b) => a.p.period.localeCompare(b.p.period))
       const p = sl[sl.length - 1].p
       const withBase = [...sl].reverse().find((s) => (baseSalary(s.p) || 0) > 0)?.p
       const n = splitName(p.name)
+      const exit = [...sl].reverse().map((s) => s.p.exit).find(Boolean) ?? (p.period < upTo ? monthEnd(p.period) : null)
       try {
         const { data, error } = await supabase.from('nh_employees').insert({
-          restaurant_id: rid, ...n, personnel_no: p.pnr || null, address: p.address, birth_date: p.birth, tax_class: p.taxClass, pension_no: p.svNo,
+          // Pers.-Nr. của bảng lương cũ (Mandant khác) ghi "A00003" để không trùng số với nhân viên hiện tại
+          restaurant_id: rid, ...n, personnel_no: p.pnr ? (p.old ? `A${p.pnr.padStart(5, '0')}` : p.pnr) : null,
+          address: p.address, birth_date: p.birth, tax_class: p.taxClass, pension_no: p.svNo,
           health_insurance: p.health, tax_id: p.taxId, bank_name: p.bank, company: p.employer,
-          entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? null, exit_date: [...sl].reverse().map((s) => s.p.exit).find(Boolean) ?? null,
+          entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? `${sl[0].p.period}-01`, exit_date: exit,
           employment_type: empTypeOf(withBase || p).employment_type, gross_monthly: withBase ? baseSalary(withBase) : null,
         }).select('id').single()
         if (error) throw error
@@ -196,10 +214,39 @@ export default function Staff() {
           const { error: de2 } = await supabase.from('nh_employee_docs').insert({ restaurant_id: rid, employee_id: data.id, kind: 'payslip', title: `Lohnabrechnung_${s.p.period}.pdf`, period: s.p.period, path })
           if (de2) throw de2
         }
-        for (const x of g) res[res.indexOf(x)] = { ...x, status: 'saved', eid: data.id, employee: [n.last_name, n.first_name].filter(Boolean).join(', ') }
+        const who = [n.last_name, n.first_name].filter(Boolean).join(', ')
+        for (const x of g) res[res.indexOf(x)] = { ...x, status: 'saved', eid: data.id, employee: `${who} · ${T('hồ sơ mới', 'neue Akte')}${exit ? ` · ${T('đã nghỉ', 'ausgeschieden')} ${dmy(exit)}` : ''}` }
       } catch (x) { for (const y of g) res[res.indexOf(y)] = { ...y, status: 'error', msg: errMsg(x) } }
     }
-    setImp({ busy: false, prog: '', res })
+    return res
+  }
+  // Bảng lương có tháng TRƯỚC ngày vào làm của người được gắn: có thể bị gắn nhầm (bảng lương cũ trùng Pers.-Nr.)
+  const suspect = !slipHave ? [] : slipHave.docs.filter((d) => { const e = all.find((x) => x.id === d.employee_id); return !!e?.entry_date && d.ym < e.entry_date.slice(0, 7) })
+  async function fixSuspect() {
+    setFixing('…')
+    const { readPayslips, sameName, matchEmployee } = await import('../lib/payslipImport')
+    const toCreate: SlipResult[] = [], drop: string[] = []
+    let moved = 0, ok = 0, i = 0
+    for (const d of suspect) {
+      setFixing(`${++i} / ${suspect.length}`)
+      const e = all.find((x) => x.id === d.employee_id)!
+      const { data } = await supabase.storage.from(HR_BUCKET).download(d.path)
+      if (!data) continue
+      const sl = (await readPayslips([new File([data], 'slip.pdf', { type: 'application/pdf' })]).catch(() => [])).find((s) => s.p.period === d.ym)
+      if (!sl) continue
+      if (sameName(`${e.first_name} ${e.last_name}`, sl.p.name)) { ok++; continue }
+      const to = matchEmployee(all.filter((x) => x.id !== e.id), sl.p.pnr, sl.p.name, true)
+      if (to) { const { error } = await supabase.from('nh_employee_docs').update({ employee_id: to.id }).eq('id', d.id); if (!error) moved++; continue }
+      toCreate.push({ file: d.path, period: sl.p.period, name: sl.p.name, pnr: sl.p.pnr, status: 'nomatch', slip: sl }); drop.push(d.id)
+    }
+    if (toCreate.length) {
+      const res = await createFromSlips(toCreate)
+      const done = drop.filter((_, k) => res[k].status === 'saved')
+      if (done.length) await supabase.from('nh_employee_docs').delete().in('id', done)
+      setImp({ busy: false, prog: '', res })
+    }
+    setFixing(null)
+    toast(T(`Đã chuyển ${moved} phiếu sang đúng người, tạo hồ sơ cho ${toCreate.length} phiếu, ${ok} phiếu đúng người (vào làm lại).`, `${moved} verschoben, ${toCreate.length} neu angelegt, ${ok} korrekt.`))
     load()
   }
   const missing = !slipHave?.upTo ? [] : all
@@ -250,6 +297,12 @@ export default function Staff() {
           </div>
         )}
 
+        {suspect.length > 0 && (
+          <div className="alert warn" style={{ margin: 0 }}>
+            ⚠ {T(`${suspect.length} bảng lương có tháng trước ngày vào làm của người được gắn, có thể bị gắn nhầm người (bảng lương cũ trùng mã nhân viên).`, `${suspect.length} Abrechnungen liegen vor dem Eintritt der zugeordneten Person (evtl. falsch zugeordnet).`)}{' '}
+            <button className="btn" disabled={!!fixing} onClick={fixSuspect}>{fixing ? `${T('Đang kiểm tra', 'Prüfe')} ${fixing}` : T('Kiểm tra và sửa', 'Prüfen und korrigieren')}</button>
+          </div>
+        )}
         {missing.length > 0 && (
           <div className="alert warn" style={{ margin: 0 }}>
             <button className="ghost" style={{ padding: 0, textAlign: 'left', width: '100%' }} onClick={() => setShowMiss(!showMiss)} aria-expanded={showMiss}>
@@ -354,9 +407,7 @@ export default function Staff() {
               {saved.length > 0 && <div className="alert ok">{T(`Đã lưu ${saved.length} bảng lương`, `${saved.length} Abrechnungen gespeichert`)}</div>}
               {exists.length > 0 && <div className="small muted" style={{ marginBottom: 8 }}>{T(`${exists.length} phiếu đã có, bỏ qua.`, `${exists.length} bereits vorhanden, übersprungen.`)}</div>}
               {(nomatch.length > 0 || errs.length > 0) && <div className="alert warn">{T('Chưa lưu được:', 'Nicht gespeichert:')}</div>}
-              {nomatch.length > 0 && <button className="primary block" style={{ marginBottom: 8 }} disabled={imp.busy} onClick={createFromSlips}>
-                {imp.busy ? imp.prog : T(`Tạo hồ sơ từ bảng lương cho ${new Set(nomatch.map((x) => x.pnr || x.name)).size} người chưa có rồi lưu phiếu`, `Akten aus den Abrechnungen anlegen (${new Set(nomatch.map((x) => x.pnr || x.name)).size}) und speichern`)}
-              </button>}
+
               <div className="list">
                 {[...nomatch, ...errs, ...saved].map((x, i) => (
                   <div key={i} className="it">
