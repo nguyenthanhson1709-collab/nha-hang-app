@@ -215,7 +215,8 @@ export default function Staff() {
     const upTo = [await latestSlipMonth(rid!), ...res.map((x) => x.period)].filter(Boolean).sort().at(-1)!
     const groups: (typeof nm)[] = []
     for (const x of nm) {
-      const g = groups.find((g) => (g[0].pnr === x.pnr && sameName(g[0].name, x.name)) || sameName(g[0].name, x.name))
+      // Cùng mã (bảng lương mẫu hiện tại) hoặc cùng tên = cùng người
+      const g = groups.find((g) => (!x.slip?.p.old && !g[0].slip?.p.old && !!x.pnr && Number(g[0].pnr) === Number(x.pnr)) || sameName(g[0].name, x.name))
       if (g) g.push(x); else groups.push([x])
     }
     let gi = 0
@@ -228,7 +229,7 @@ export default function Staff() {
       const n = splitName(p.name)
       const exit = [...sl].reverse().map((s) => s.p.exit).find(Boolean) ?? (p.period < upTo ? monthEnd(p.period) : null)
       try {
-        const { data, error } = await supabase.from('nh_employees').insert({
+        const { data: ins, error } = await supabase.from('nh_employees').insert({
           // Mã nhân viên của quán giữ nguyên từ 2019 (00007 năm 2019 vẫn là 00007): ghi đủ 5 chữ số như DATEV
           restaurant_id: rid, ...n, personnel_no: p.pnr ? (/^\d+$/.test(p.pnr) ? p.pnr.padStart(5, '0') : p.pnr) : null,
           address: p.address, birth_date: p.birth, tax_class: p.taxClass, pension_no: p.svNo,
@@ -236,8 +237,20 @@ export default function Staff() {
           entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? `${sl[0].p.period}-01`, exit_date: exit,
           employment_type: empTypeOf(withBase || p).employment_type, gross_monthly: withBase ? baseSalary(withBase) : null,
         }).select('id').single()
-        if (error) throw error
+        let data = ins
+        let have = new Set<string>()
+        if (error) {
+          // Mã nhân viên đã có (cùng người nhưng tên in khác, vd. đổi họ): gắn phiếu vào hồ sơ đó, bỏ tháng đã có
+          if (error.code !== '23505' || !p.pnr) throw error
+          const { data: ex } = await supabase.from('nh_employees').select('id').eq('restaurant_id', rid).eq('personnel_no', /^\d+$/.test(p.pnr) ? p.pnr.padStart(5, '0') : p.pnr).maybeSingle()
+          if (!ex) throw error
+          data = ex
+          const { data: ds } = await supabase.from('nh_employee_docs').select('period').eq('employee_id', ex.id).eq('kind', 'payslip')
+          have = new Set((ds || []).map((d: { period: string | null }) => (d.period || '').slice(0, 7)))
+        }
+        if (!data) throw new Error('insert')
         for (const s of sl) {
+          if (have.has(s.p.period)) continue
           const path = await uploadHrFile(rid!, data.id, s.blob, `Lohnabrechnung_${s.p.period}.pdf`)
           const { error: de2 } = await supabase.from('nh_employee_docs').insert({ restaurant_id: rid, employee_id: data.id, kind: 'payslip', title: `Lohnabrechnung_${s.p.period}.pdf`, period: s.p.period, path })
           if (de2) throw de2
