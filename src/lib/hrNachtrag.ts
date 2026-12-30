@@ -14,7 +14,7 @@ const num = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 
 const money = (v: number) => (Number.isInteger(v) ? `${v},-` : v.toFixed(2).replace('.', ','))
 const DOTS = '............'
 
-export type NachtragOpts = { date: string; since: string | null; anrede: 'Herr' | 'Frau'; vacation: number | null }
+export type NachtragOpts = { date: string; since: string | null; anrede: 'Herr' | 'Frau'; vacation: number | null; nr?: number }
 
 const tplPath = (rid: string) => `${rid}/_vorlagen/nachtrag.docx`
 export class NoTemplate extends Error {}
@@ -50,6 +50,9 @@ export async function nachtrag(rid: string, e: Employee, o: NachtragOpts): Promi
     VACATION: o.vacation != null ? num(o.vacation) : DOTS,
   }
   for (const [k, v] of Object.entries(vals)) xml = xml.split(`{{${k}}}`).join(esc(v))
+  // Số thứ tự: {{NR}} nếu mẫu có, không thì thêm "1. " trước tiêu đề "Nachtrag zum Arbeitsvertrag"
+  if (o.nr) xml = xml.includes('{{NR}}') ? xml.split('{{NR}}').join(String(o.nr)) : xml.replace('>Nachtrag zum Arbeitsvertrag', `>${o.nr}. Nachtrag zum Arbeitsvertrag`)
+  else xml = xml.split('{{NR}}').join('')
   zip.file('word/document.xml', xml)
   const docx = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
   return { docx, pdf: docxToPdf(xml, null, null) }

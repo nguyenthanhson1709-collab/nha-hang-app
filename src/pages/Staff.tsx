@@ -10,6 +10,9 @@ import { Sheet, Spinner, Top, toast, useRestaurant } from '../components/ui'
 import { LangSwitch } from '../components/LangSwitch'
 import { dropProps } from '../lib/drop'
 import type { SlipResult } from '../lib/payslipImport'
+import { fmtMonths, missingMonths } from '../lib/slipHistory'
+import { baseSalary, empTypeOf, splitName } from '../lib/payslip'
+import { uploadHrFile } from '../lib/hr'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
 
 type Row = Employee & { id: string }
@@ -55,6 +58,9 @@ export default function Staff() {
   const [stickTop, setStickTop] = useState(0)
   // Gửi thông tin giờ làm / lương cho từng nhân viên qua WhatsApp
   const [wa, setWa] = useState<Row | null>(null)
+  // Bảng lương đã lưu theo nhân viên → báo tháng còn thiếu (từ ngày vào làm, cả người đã nghỉ)
+  const [slipHave, setSlipHave] = useState<{ have: Map<string, Set<string>>; upTo: string | null } | null>(null)
+  const [showMiss, setShowMiss] = useState(false)
 
   const load = () => {
     supabase.from('nh_employees').select('*').eq('restaurant_id', rid).order('last_name').order('first_name')
@@ -72,6 +78,24 @@ export default function Staff() {
         }
       })
     supabase.from('nh_hr_settings').select('*').eq('restaurant_id', rid).maybeSingle().then(({ data }) => setHs(data as HrSettings | null))
+    loadSlips()
+  }
+  const loadSlips = async () => {
+    const have = new Map<string, Set<string>>()
+    let upTo: string | null = null
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from('nh_employee_docs').select('employee_id,period,title').eq('restaurant_id', rid).eq('kind', 'payslip').not('period', 'is', null).range(from, from + 999)
+      if (error) break
+      for (const d of (data || []) as { employee_id: string; period: string; title: string | null }[]) {
+        if (/^Quittung/i.test(d.title || '')) continue
+        const ym = d.period.slice(0, 7)
+        if (!have.has(d.employee_id)) have.set(d.employee_id, new Set())
+        have.get(d.employee_id)!.add(ym)
+        if (!upTo || ym > upTo) upTo = ym
+      }
+      if (!data || data.length < 1000) break
+    }
+    setSlipHave({ have, upTo })
   }
   useEffect(() => { if (rid) load() }, [rid]) // eslint-disable-line
   useEffect(() => { const el = document.getElementById('root'); el?.classList.add('xwide'); return () => el?.classList.remove('xwide') }, [])
@@ -143,8 +167,45 @@ export default function Staff() {
       const { importMonthlyPayslips } = await import('../lib/payslipImport')
       const res = await importMonthlyPayslips(rid!, all, files, (d, n) => setImp({ busy: true, prog: `${d} / ${n}`, res: null }))
       setImp({ busy: false, prog: '', res })
+      loadSlips()
     } catch (x) { toast(errMsg(x)); setImp({ busy: false, prog: '', res: null }) }
   }
+  /** Bảng lương của người chưa có hồ sơ (thường là người đã nghỉ): tạo hồ sơ từ bảng lương rồi lưu phiếu */
+  async function createFromSlips() {
+    const nm = (imp?.res || []).filter((x) => x.status === 'nomatch' && x.slip)
+    if (!nm.length) return
+    setImp({ busy: true, prog: T('Đang tạo hồ sơ…', 'Akten werden angelegt…'), res: imp!.res })
+    const groups = new Map<string, typeof nm>()
+    for (const x of nm) { const k = x.pnr || x.name; groups.set(k, [...(groups.get(k) || []), x]) }
+    const res = [...imp!.res!]
+    for (const g of groups.values()) {
+      const sl = g.map((x) => x.slip!).sort((a, b) => a.p.period.localeCompare(b.p.period))
+      const p = sl[sl.length - 1].p
+      const withBase = [...sl].reverse().find((s) => (baseSalary(s.p) || 0) > 0)?.p
+      const n = splitName(p.name)
+      try {
+        const { data, error } = await supabase.from('nh_employees').insert({
+          restaurant_id: rid, ...n, personnel_no: p.pnr || null, address: p.address, birth_date: p.birth, tax_class: p.taxClass, pension_no: p.svNo,
+          health_insurance: p.health, tax_id: p.taxId, bank_name: p.bank, company: p.employer,
+          entry_date: sl.map((s) => s.p.entry).find(Boolean) ?? null, exit_date: [...sl].reverse().map((s) => s.p.exit).find(Boolean) ?? null,
+          employment_type: empTypeOf(withBase || p).employment_type, gross_monthly: withBase ? baseSalary(withBase) : null,
+        }).select('id').single()
+        if (error) throw error
+        for (const s of sl) {
+          const path = await uploadHrFile(rid!, data.id, s.blob, `Lohnabrechnung_${s.p.period}.pdf`)
+          const { error: de2 } = await supabase.from('nh_employee_docs').insert({ restaurant_id: rid, employee_id: data.id, kind: 'payslip', title: `Lohnabrechnung_${s.p.period}.pdf`, period: s.p.period, path })
+          if (de2) throw de2
+        }
+        for (const x of g) res[res.indexOf(x)] = { ...x, status: 'saved', eid: data.id, employee: [n.last_name, n.first_name].filter(Boolean).join(', ') }
+      } catch (x) { for (const y of g) res[res.indexOf(y)] = { ...y, status: 'error', msg: errMsg(x) } }
+    }
+    setImp({ busy: false, prog: '', res })
+    load()
+  }
+  const missing = !slipHave?.upTo ? [] : all
+    .map((e) => ({ e, m: missingMonths(e, slipHave.have.get(e.id) || new Set(), slipHave.upTo!) }))
+    .filter((x) => x.m.length || !x.e.entry_date)
+    .sort((a, b) => b.m.length - a.m.length)
   const initials = (e: Row) => [e.first_name, e.last_name].map((x) => (x || '').trim()[0] || '').join('').toUpperCase() || '?'
   const stat = (k: Filter, icon: keyof typeof SI, n: number, l: string) => (
     <button className={`st-stat ${k}${filter === k ? ' on' : ''}`} onClick={() => setFilter(k)} aria-pressed={filter === k}>
@@ -186,6 +247,24 @@ export default function Staff() {
           <div className="alert warn" style={{ margin: 0 }}>
             {T('Giấy phép cư trú sắp hết hạn:', 'Aufenthaltstitel läuft bald ab:')}{' '}
             {expiring.map((e, i) => { const d = permitDaysLeft(e.residence_permit_until)!; return <span key={e.id}>{i > 0 && ', '}<b>{fullName(e)}</b> ({dmy(e.residence_permit_until)}{d < 0 ? T(', đã hết hạn', ', abgelaufen') : ''})</span> })}
+          </div>
+        )}
+
+        {missing.length > 0 && (
+          <div className="alert warn" style={{ margin: 0 }}>
+            <button className="ghost" style={{ padding: 0, textAlign: 'left', width: '100%' }} onClick={() => setShowMiss(!showMiss)} aria-expanded={showMiss}>
+              ⚠ {T(`${missing.length} nhân viên còn thiếu bảng lương (tính từ ngày vào làm đến ${slipHave!.upTo!.slice(5)}/${slipHave!.upTo!.slice(0, 4)}, cả người đã nghỉ)`, `${missing.length} Mitarbeiter mit fehlenden Lohnabrechnungen (ab Eintritt bis ${slipHave!.upTo!.slice(5)}/${slipHave!.upTo!.slice(0, 4)}, inkl. Ausgeschiedene)`)} {showMiss ? '▴' : '▾'}
+            </button>
+            {showMiss && <div className="list" style={{ marginTop: 8 }}>
+              {missing.map(({ e, m }) => (
+                <button key={e.id} className="it" style={{ width: '100%', textAlign: 'left' }} onClick={() => nav(`/r/${rid}/hr/${e.id}?tab=docs`)}>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="t">{e.personnel_no ? `${e.personnel_no} · ` : ''}{fullName(e) || '—'}{!isActive(e) && <span className="tag err" style={{ marginLeft: 6 }}>{T('Đã nghỉ', 'Ausgeschieden')}</span>}</div>
+                    <div className="small">{e.entry_date ? <>{T('Thiếu', 'Fehlt')} {m.length} {T('tháng', 'Monat(e)')}: {fmtMonths(m)}</> : T('Chưa có ngày vào làm trong hồ sơ', 'Kein Eintrittsdatum in der Akte')}</div>
+                  </div>
+                </button>
+              ))}
+            </div>}
           </div>
         )}
 
@@ -275,12 +354,15 @@ export default function Staff() {
               {saved.length > 0 && <div className="alert ok">{T(`Đã lưu ${saved.length} bảng lương`, `${saved.length} Abrechnungen gespeichert`)}</div>}
               {exists.length > 0 && <div className="small muted" style={{ marginBottom: 8 }}>{T(`${exists.length} phiếu đã có, bỏ qua.`, `${exists.length} bereits vorhanden, übersprungen.`)}</div>}
               {(nomatch.length > 0 || errs.length > 0) && <div className="alert warn">{T('Chưa lưu được:', 'Nicht gespeichert:')}</div>}
+              {nomatch.length > 0 && <button className="primary block" style={{ marginBottom: 8 }} disabled={imp.busy} onClick={createFromSlips}>
+                {imp.busy ? imp.prog : T(`Tạo hồ sơ từ bảng lương cho ${new Set(nomatch.map((x) => x.pnr || x.name)).size} người chưa có rồi lưu phiếu`, `Akten aus den Abrechnungen anlegen (${new Set(nomatch.map((x) => x.pnr || x.name)).size}) und speichern`)}
+              </button>}
               <div className="list">
                 {[...nomatch, ...errs, ...saved].map((x, i) => (
                   <div key={i} className="it">
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="t">{x.employee || x.name || '—'}</div>
-                      <div className="small muted">{mm(x.period)} · Pers.-Nr. {x.pnr}{x.status === 'nomatch' ? ` · ${T('không có hồ sơ nhân viên này, hãy thêm nhân viên rồi tải lại', 'keine Personalakte, bitte erst anlegen')}` : x.msg ? ` · ${x.msg}` : ''}</div>
+                      <div className="small muted">{mm(x.period)} · Pers.-Nr. {x.pnr}{x.status === 'nomatch' ? ` · ${T('chưa có hồ sơ nhân viên này', 'keine Personalakte')}` : x.msg ? ` · ${x.msg}` : ''}</div>
                     </div>
                     <span className={`tag ${x.status === 'saved' ? 'ok' : 'warn'}`}>{x.status === 'saved' ? T('đã lưu', 'gespeichert') : x.status === 'nomatch' ? T('không khớp', 'keine Zuordnung') : T('lỗi', 'Fehler')}</span>
                   </div>

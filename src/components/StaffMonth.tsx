@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { toast } from './ui'
@@ -6,7 +7,7 @@ import { isActive, type Employee } from '../lib/hr'
 import { monthDates, monthStat, noSurcharge, vacDays, type Shift, type Vacation } from '../lib/hrTime'
 import PlanNotes from './PlanNotes'
 import { asOfMonth, loadChanges, type EmpChange, type EmpField } from '../lib/empChanges'
-import { nachtrag, NoTemplate, uploadNachtragTemplate } from '../lib/hrNachtrag'
+import { uploadNachtragTemplate } from '../lib/hrNachtrag'
 import { dropProps } from '../lib/drop'
 import PdfSheet from './PdfSheet'
 import { mitarbeiterlistePdf } from '../lib/hrTimePdf'
@@ -209,22 +210,9 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
 
   /** Nachtrag zum Arbeitsvertrag: số lấy đúng từ bảng này (lương, giờ/tuần, Jahresurlaub, Anrede), ngày = ngày 1 của tháng */
   const nachtragRows = rows.filter(({ e }) => changes.some((c) => c.employee_id === e.id && c.valid_from === `${ym}-01`))
-  async function makeNachtrag(e: Emp, st: St) {
-    const col = (k: string) => val(e, st, COLS.find((x) => x.k === k)!).v
-    const p = (x: string) => { const t = x.trim(); if (!t) return null; const v = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); return Number.isFinite(v) ? v : null }
-    const isoOf = (x: string) => { const m = x.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null }
-    try {
-      const date = `${ym}-01`
-      const { docx } = await nachtrag(rid, { ...e, gross_monthly: p(col('entgelt')), weekly_hours: p(col('woche')) }, {
-        date, since: isoOf(col('eintritt')) ?? e.entry_date ?? null, anrede: col('anrede') === 'Frau' ? 'Frau' : 'Herr', vacation: p(col('jahresurlaub')),
-      })
-      const a = document.createElement('a'); a.href = URL.createObjectURL(docx)
-      a.download = `Nachtrag_${e.last_name}_${e.first_name}_${date}.docx`.replace(/\s+/g, '_'); a.click()
-    } catch (x) {
-      if (x instanceof NoTemplate) { setNoTpl(true); toast(T('Chưa có mẫu Nachtrag: hãy tải mẫu lên (nút bên cạnh).', 'Keine Nachtrag-Vorlage: bitte hochladen.')) }
-      else toast((x as Error).message)
-    }
-  }
+  // Mở hồ sơ, hiện sẵn Nachtrag của tháng này (đánh số 1, 2, 3… theo các lần đổi lương trong bảng lương)
+  const nav = useNavigate()
+  const makeNachtrag = (e: Emp) => nav(`/r/${rid}/hr/${e.id}?nachtrag=${ym}-01`)
   const [noTpl, setNoTpl] = useState(false)
   async function upTpl(files: File[]) {
     const f = files[0]
@@ -386,7 +374,7 @@ export default function StaffMonth({ rid, ym, emps, shifts, abs, company, de, on
       {nachtragRows.length > 0 && (
         <div className="sm-bar sm-nachtrag">
           <span className="small">📝 {T(`Thay đổi hợp đồng từ 01.${ym.slice(5, 7)}.${ym.slice(0, 4)}, tạo Nachtrag:`, `Vertragsänderung ab 01.${ym.slice(5, 7)}.${ym.slice(0, 4)}, Nachtrag erstellen:`)}</span>
-          {nachtragRows.map(({ e, st }) => <button key={e.id} className="st-btn" onClick={() => makeNachtrag(e, st)}>📄 {e.first_name} {e.last_name}</button>)}
+          {nachtragRows.map(({ e }) => <button key={e.id} className="st-btn" onClick={() => makeNachtrag(e)}>📄 {e.first_name} {e.last_name}</button>)}
         </div>
       )}
       {!rows.length ? <div className="card muted">{T('Tháng này chưa có nhân viên', 'Keine Mitarbeiter in diesem Monat')}</div> : (

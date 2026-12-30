@@ -24,6 +24,7 @@ import { noSurcharge } from '../lib/hrTime'
 import WorkTime from '../components/WorkTime'
 import { asOfMonth, FIELD_LABEL, isMoney, loadChanges, type EmpChange } from '../lib/empChanges'
 import { nachtrag, NoTemplate } from '../lib/hrNachtrag'
+import { fmtMonths, isRealSlip, latestSlipMonth, missingMonths, nachtragItems, slipPays, type NachtragItem } from '../lib/slipHistory'
 import { WorkInfoSheet } from '../components/WorkInfoSheet'
 import { MOBILE_Q, useMedia } from '../lib/useMedia'
 
@@ -110,6 +111,9 @@ export default function EmployeePage() {
   const [contracts, setContracts] = useState<(EmpContract & { id: string })[]>([])
   const [changes, setChanges] = useState<EmpChange[]>([])
   const [anrede, setAnrede] = useState<'Herr' | 'Frau'>('Herr')
+  // Nachtrag 1, 2, 3…: mỗi lần đổi lương (theo bảng lương đã lưu) là một Nachtrag
+  const [nt, setNt] = useState<{ prog: string | null; items: NachtragItem[]; f: { nr: number; date: string; salary: number | null; hours: number | null; vacation: number | null } | null } | null>(null)
+  const [slipUpTo, setSlipUpTo] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending[]>([])
   const [photoUrl, setPhotoUrl] = useState('')
   const [busy, setBusy] = useState(false)
@@ -146,6 +150,7 @@ export default function EmployeePage() {
       supabase.from('nh_absences').select('id,kind,from_date,to_date,note').eq('employee_id', eid!).order('from_date', { ascending: false }),
     ])
     loadChanges(rid!, eid!).then(setChanges)
+    latestSlipMonth(rid!).then(setSlipUpTo)
     // Anrede lấy từ Lịch làm nhân viên (tháng gần nhất có ghi)
     supabase.from('nh_staff_month').select('ym,data').eq('employee_id', eid!).order('ym', { ascending: false }).limit(24).then(({ data }) => {
       const a = (data || []).map((r: { data: Record<string, string> | null }) => r.data?.anrede).find(Boolean)
@@ -169,9 +174,10 @@ export default function EmployeePage() {
   useEffect(() => { const el = document.getElementById('root'); el?.classList.add('xwide'); return () => el?.classList.remove('xwide') }, [])
   useEffect(() => { setEd(null); setTab('overview'); setOpenSec({}); setDocsReady(false) }, [eid])
   useEffect(() => {
-    const slip = sp.get('slip'), tb = sp.get('tab')
-    if ((!slip && !tb) || !docsReady || !e || !autoRef.current) return
-    const next = new URLSearchParams(sp); next.delete('slip'); next.delete('tab'); setSp(next, { replace: true })
+    const slip = sp.get('slip'), tb = sp.get('tab'), nd = sp.get('nachtrag')
+    if ((!slip && !tb && !nd) || !docsReady || !e || !autoRef.current) return
+    const next = new URLSearchParams(sp); next.delete('slip'); next.delete('tab'); next.delete('nachtrag'); setSp(next, { replace: true })
+    if (nd) { openNachtrag(nd); return }
     autoRef.current(slip, tb)
   }, [sp, docsReady, e]) // eslint-disable-line
   useEffect(() => { if (e?.photo) hrSignedUrl(e.photo).then(setPhotoUrl); else setPhotoUrl('') }, [e?.photo])
@@ -536,6 +542,7 @@ export default function EmployeePage() {
   // ===== Giấy tờ
   const slips = docs.filter((d) => d.kind === 'payslip').sort((a, b) => (b.period || b.created_at).localeCompare(a.period || a.created_at))
   const personalDocs = docs.filter((d) => d.kind !== 'payslip')
+  const missSlips = slipUpTo ? missingMonths(e, new Set(docs.filter(isRealSlip).map((d) => d.period!.slice(0, 7))), slipUpTo) : []
   const docTitle = (d: EmpDoc) => d.kind === 'payslip' && d.period ? `${T('Bảng lương', 'Lohnabrechnung')} ${d.period.slice(5, 7)}/${d.period.slice(0, 4)}` : d.kind === 'other' ? (d.title || '') : DOC_KINDS[d.kind][li]
   const viewFile = async (path: string, title: string, slip = false) => {
     setBusy(true)
@@ -790,17 +797,34 @@ export default function EmployeePage() {
     } catch (x) { toast(errMsg(x)) }
     setBusy(false)
   }
-  /** Nachtrag zum Arbeitsvertrag cho thay đổi bắt đầu ngày `date` (ngày viết = ngày bắt đầu) */
-  async function doNachtrag(date: string) {
+  /** Danh sách Nachtrag: đọc lương từ các bảng lương đã lưu + thay đổi từ Lịch làm nhân viên; `pick` = ngày cần mở sẵn */
+  async function openNachtrag(pick?: string) {
+    setNt({ prog: T('Đang đọc bảng lương…', 'Lohnabrechnungen werden gelesen…'), items: [], f: null })
+    const pays = await slipPays(docs, (d, n) => setNt((x) => x && { ...x, prog: `${T('Đang đọc bảng lương', 'Lese Lohnabrechnungen')} ${d} / ${n}` }))
+    const items = nachtragItems(e!, pays, changes)
+    setNt({ prog: null, items, f: null })
+    const it = pick && items.find((x) => x.date === pick)
+    if (it) pickNachtrag(it, items)
+  }
+  function pickNachtrag(it: NachtragItem, items = nt?.items || []) {
+    const at = asOfMonth({ ...e!, id: eid! } as Employee & { id: string }, it.date.slice(0, 7), changes)
+    const vc = changes.find((c) => c.valid_from === it.date && c.field === 'vacation_year')
+    setNt({ prog: null, items, f: {
+      nr: it.nr, date: it.date, salary: it.salary ?? (at.gross_monthly != null ? Number(at.gross_monthly) : null),
+      hours: at.weekly_hours != null ? Number(at.weekly_hours) : null,
+      vacation: vc ? vc.new_value : at.vacation_days ?? at.vacation_year ?? null,
+    } })
+  }
+  async function doNachtrag() {
+    const f = nt?.f
+    if (!f) return
     setBusy(true)
     try {
-      const at = asOfMonth({ ...e!, id: eid! } as Employee & { id: string }, date.slice(0, 7), changes)
-      const vc = changes.find((c) => c.valid_from === date && c.field === 'vacation_year')
-      const vacation = vc ? vc.new_value : at.vacation_days ?? at.vacation_year ?? null
-      const since = contracts.map((c) => c.start_date).filter((d): d is string => !!d && d < date).sort().at(-1) ?? e!.entry_date ?? null
-      const { docx, pdf } = await nachtrag(rid!, at, { date, since, anrede, vacation })
-      const base = `Nachtrag_${e!.last_name}_${e!.first_name}_${date}`.replace(/\s+/g, '_')
-      setPv({ title: 'Nachtrag zum Arbeitsvertrag', pdf, docx, base, kind: 'contract' })
+      const since = contracts.map((c) => c.start_date).filter((d): d is string => !!d && d < f.date).sort()[0] ?? e!.entry_date ?? null
+      const { docx, pdf } = await nachtrag(rid!, { ...e!, gross_monthly: f.salary, weekly_hours: f.hours }, { date: f.date, since, anrede, vacation: f.vacation, nr: f.nr })
+      const base = `Nachtrag_${f.nr}_${e!.last_name}_${e!.first_name}_${f.date}`.replace(/\s+/g, '_')
+      setNt(null)
+      setPv({ title: `${f.nr}. Nachtrag zum Arbeitsvertrag`, pdf, docx, base, kind: 'contract' })
     } catch (x) { toast(x instanceof NoTemplate ? T('Chưa có mẫu Nachtrag: tải mẫu lên ở Xếp lịch → Lịch làm nhân viên.', 'Keine Nachtrag-Vorlage: unter Dienstplan → Mitarbeiterliste hochladen.') : errMsg(x)) }
     setBusy(false)
   }
@@ -870,7 +894,7 @@ export default function EmployeePage() {
                     <div className="row" style={{ alignItems: 'center', gap: 8 }}>
                       <div className="t grow">{T('Áp dụng từ', 'Gültig ab')} {dmy(d)}</div>
                       <select value={anrede} onChange={(ev) => setAnrede(ev.target.value as 'Herr' | 'Frau')} style={{ width: 'auto' }} aria-label="Anrede"><option>Herr</option><option>Frau</option></select>
-                      <button className="pc-edit" disabled={busy} onClick={() => doNachtrag(d)}>📄 Nachtrag</button>
+                      <button className="pc-edit" disabled={busy} onClick={() => openNachtrag(d)}>📄 Nachtrag</button>
                     </div>
                     {changes.filter((c) => c.valid_from === d).map((c) => {
                       const f = (x: number | null) => x == null ? '—' : isMoney(c.field) ? eur(x) : String(x).replace('.', ',')
@@ -964,6 +988,7 @@ export default function EmployeePage() {
     <Group icon={<GIcon k="folder" />} title={`${T('Tài liệu', 'Dokumente')}${o.acc ? ` (${docs.length})` : ''}`} {...(o.acc ? sec('docs') : {})}>
       {uploadBox}
       {folder(T('Giấy tờ cá nhân', 'Persönliche Dokumente'), personalDocs, true)}
+      {missSlips.length > 0 && <div className="alert warn small" style={{ margin: '8px 0' }}>⚠ {T('Thiếu bảng lương', 'Fehlende Lohnabrechnungen')}: {fmtMonths(missSlips)}</div>}
       {folder(T('Bảng lương', 'Lohnabrechnungen'), slips, false, true)}
     </Group>
   )
@@ -971,6 +996,7 @@ export default function EmployeePage() {
   const exportsList = [
     { k: 'contract', icon: 'file' as GKey, label: T('Hợp đồng lao động (Word)', 'Arbeitsvertrag (Word)'), short: T('Hợp đồng', 'Vertrag'), title: T('Hợp đồng lao động (Word), điền sẵn thông tin nhân viên', 'Arbeitsvertrag (Word) mit Mitarbeiterdaten'), run: makeContract },
     { k: 'ab', icon: 'file' as GKey, label: 'Arbeitgeberbestätigung', short: 'Arbeitgeberbestätigung', title: T('Giấy xác nhận đang làm việc (PDF)', 'Arbeitgeberbestätigung (PDF)'), run: () => setAb({ anrede: 'Herr', job: e.job_title || '', date: todayIso() }) },
+    { k: 'nt', icon: 'file' as GKey, label: 'Nachtrag zum Arbeitsvertrag', short: 'Nachtrag', title: T('Nachtrag 1, 2, 3… theo các lần đổi lương trong bảng lương', 'Nachträge 1, 2, 3… je Gehaltsänderung laut Lohnabrechnungen'), run: () => openNachtrag() },
     { k: 'wa', icon: 'send' as GKey, label: T('Gửi thông tin giờ làm, lương (WhatsApp)', 'Arbeitszeit und Lohn senden (WhatsApp)'), short: 'WhatsApp', title: T('Gửi số giờ/tuần, số buổi, giờ/ngày, lương brutto cho nhân viên qua WhatsApp', 'Arbeitszeit und Bruttolohn per WhatsApp an den Mitarbeiter senden'), run: () => setWaInfo(true) },
     { k: 'pb', icon: 'download' as GKey, label: T('Tải Personalbogen (PDF)', 'Personalbogen herunterladen (PDF)'), short: 'PDF', title: 'Personalbogen PDF', run: () => download(personalbogenPdf(e, r, hs?.company_name || null), `Personalbogen_${e.last_name}_${e.first_name}.pdf`.replace(/\s+/g, '_')) },
   ]
@@ -1157,6 +1183,48 @@ export default function EmployeePage() {
         })()}
       </Sheet>
 
+      <Sheet open={!!nt} onClose={() => setNt(null)} title="Nachtrag zum Arbeitsvertrag">
+        {nt && (nt.prog ? <div className="muted"><Spinner /> {nt.prog}</div> : nt.f ? (() => {
+          const f = nt.f
+          const setF = (p: Partial<typeof f>) => setNt({ ...nt, f: { ...f, ...p } })
+          return <>
+            <div className="t" style={{ fontWeight: 600, marginBottom: 8 }}>{f.nr}. Nachtrag · {T('áp dụng từ', 'gültig ab')} {dmy(f.date)}</div>
+            <F l={L('Xưng hô', 'Anrede')}>
+              <div className="seg">{(['Herr', 'Frau'] as const).map((a) => <button key={a} className={anrede === a ? 'sel' : ''} onClick={() => setAnrede(a)}>{a}</button>)}</div>
+            </F>
+            <F l={L('Ngày bắt đầu (= ngày viết)', 'Gültig ab (= Datum)')}><DateField value={f.date} onChange={(d) => d && setF({ date: d })} /></F>
+            <F l={L('Lương brutto / tháng', 'Monatl. Bruttovergütung')}><Money value={f.salary} onChange={(v) => setF({ salary: v || null })} /></F>
+            <F l={L('Giờ / tuần', 'Wochenstunden')}><input inputMode="decimal" value={f.hours == null ? '' : String(f.hours).replace('.', ',')} onChange={(ev) => setF({ hours: ev.target.value.trim() ? parseNum(ev.target.value) : null })} /></F>
+            <F l={L('Ngày Urlaub', 'Urlaubstage')}><input inputMode="decimal" value={f.vacation == null ? '' : String(f.vacation).replace('.', ',')} onChange={(ev) => setF({ vacation: ev.target.value.trim() ? parseNum(ev.target.value) : null })} /></F>
+            <p className="small muted">{T('Lương lấy từ bảng lương tháng đó; giờ/tuần và Urlaub lấy từ hồ sơ / Lịch làm nhân viên. Sửa được trước khi tạo.', 'Gehalt aus der Lohnabrechnung, Wochenstunden und Urlaub aus Akte / Dienstplan. Vor dem Erstellen änderbar.')}</p>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn grow" onClick={() => setNt({ ...nt, f: null })}>← {T('Danh sách', 'Liste')}</button>
+              <button className="primary grow" disabled={busy} onClick={doNachtrag}>{busy ? '…' : T('Xem trước', 'Vorschau')}</button>
+            </div>
+          </>
+        })() : <>
+          {missSlips.length > 0 && <div className="alert warn small">⚠ {T('Thiếu bảng lương', 'Fehlende Lohnabrechnungen')}: {fmtMonths(missSlips)}. {T('Tải đủ bảng lương để biết đúng các lần đổi lương.', 'Für vollständige Nachträge alle Abrechnungen hochladen.')}</div>}
+          <div className="list">
+            {nt.items.map((it) => {
+              const done = docs.some((d) => /^Nachtrag_/i.test(d.title || '') && (d.title || '').includes(it.date))
+              return (
+                <button key={it.date} className="it" style={{ width: '100%', textAlign: 'left' }} onClick={() => pickNachtrag(it)}>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="t">{it.nr}. Nachtrag · {T('từ', 'ab')} {dmy(it.date)}{done && <span className="tag ok" style={{ marginLeft: 6 }}>{T('đã lưu', 'gespeichert')}</span>}</div>
+                    <div className="small muted">
+                      {it.salary != null ? <>{it.prev != null ? `${eur(it.prev)} → ` : ''}<b>{eur(it.salary)}</b></> : T('đổi giờ / Urlaub', 'Stunden / Urlaub geändert')}
+                      {' · '}{it.source === 'slip' ? T('theo bảng lương', 'laut Lohnabrechnung') : T('sửa trong Lịch làm nhân viên', 'aus Dienstplan')}
+                      {it.unsure && ` · ${T('tháng trước thiếu bảng lương, ngày có thể sớm hơn', 'Vormonat fehlt, Datum evtl. früher')}`}
+                    </div>
+                  </div>
+                  <span className="muted">›</span>
+                </button>
+              )
+            })}
+            {!nt.items.length && <div className="it muted">{T('Chưa thấy lần đổi lương nào trong các bảng lương đã lưu.', 'Keine Gehaltsänderung in den gespeicherten Abrechnungen.')}</div>}
+          </div>
+        </>)}
+      </Sheet>
       <WorkInfoSheet emp={waInfo ? e : null} company={hs?.company_name || e.company || r.name} uiDe={de} onClose={() => setWaInfo(false)} />
       <Sheet open={!!exitF} onClose={() => setExitF(null)} title={T('Nghỉ việc / huỷ hợp đồng', 'Austritt / Kündigung')}>
         {exitF && <>
